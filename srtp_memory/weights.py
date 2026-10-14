@@ -23,6 +23,11 @@ try:
 except ImportError:  # pragma: no cover - 环境缺 torch 时退化
     _TORCH_OK = False
 
+# ★ D-066：MLP 初始化种子（可复现性的地基）。
+# 固定为 42 —— 实验里 MLP 是"未经训练的初始网络"（β 项体现的是结构化先验，
+# 不是学习成果）；要研究"可学习权重"的增量，应显式调用 fit()/distill 训练后再测。
+DEFAULT_MLP_SEED = 42
+
 LLM_PRIOR_PROMPT = (
     "为当前用户查询分配四维注意力权重（time/semantic/frequency/task），"
     "JSON 输出，和为 1，格式: {\"time\":0.2,\"semantic\":0.4,\"frequency\":0.1,\"task\":0.3}"
@@ -37,9 +42,25 @@ class _ConditionedMLP:
     """
 
     def __init__(self, query_dim: int = 1024, condition_dim: int = 32,
-                 conditioning_dims: tuple[str, ...] = ("semantic", "task")):
+                 conditioning_dims: tuple[str, ...] = ("semantic", "task"),
+                 seed: int = DEFAULT_MLP_SEED):
+        """★ D-066：MLP 初始化必须**确定性播种**。
+
+        原实现直接 `nn.Linear(...)` —— 参数取自 torch **全局 RNG**，全项目从未
+        `manual_seed`，于是每 new 一个 MLP 权重都是随机的。后果（实测）：
+          ① 同一配置连跑两次，四维分量 f_i 逐位相同、**final 却差 0.0062** →
+             并列分数 tie-break 翻转 → MRR/NDCG 在多次运行间跳变（D-052 遗留的
+             "recall 0.4532/0.4500、multi_hop 0.2232/0.2054"）；
+          ② 更严重：所谓"可学习权重"在实验里其实是一个**随机未训练网络**，
+             它的输出是噪声 —— 论文"α·先验 + β·可学习权重"的 β 项从未真正成立。
+        按第一性原则：MLP 结构与混合公式（α/β）都**不改**，只修正它的运行环境
+        —— 用固定种子初始化，保证同 seed 同权重、跨进程可复现。
+
+        `fork_rng()` 保证只在本段内改 RNG 状态，不污染调用方的全局随机流。
+        """
         if not _TORCH_OK:  # pragma: no cover
             raise RuntimeError("torch 未安装，无法使用可学习权重（srtp-memory 环境已含 torch）")
+        self.seed = int(seed)
         self.conditioning_dims = set(conditioning_dims)
         self.global_dims = [d for d in ["time", "frequency"] if d not in self.conditioning_dims]
         self.query_dim = query_dim
@@ -50,11 +71,13 @@ class _ConditionedMLP:
         # 导致 time/frequency 的 logits 也受 condition 影响（结构性泄漏，E3 实测证实）。
         # 改为双分支：全局支只吃 query（对条件严格不变），条件化支吃 query+condition；
         # 两支 logits 拼成四维后整体 softmax，保持归一化语义。
-        self._net_global = nn.Sequential(
-            nn.Linear(query_dim, 32), nn.ReLU(), nn.Linear(32, len(self._global_idx)))
-        self._net_cond = nn.Sequential(
-            nn.Linear(query_dim + condition_dim, 64), nn.ReLU(),
-            nn.Linear(64, len(self._cond_idx)))
+        with torch.random.fork_rng():          # D-066：隔离，不污染全局 RNG
+            torch.manual_seed(self.seed)
+            self._net_global = nn.Sequential(
+                nn.Linear(query_dim, 32), nn.ReLU(), nn.Linear(32, len(self._global_idx)))
+            self._net_cond = nn.Sequential(
+                nn.Linear(query_dim + condition_dim, 64), nn.ReLU(),
+                nn.Linear(64, len(self._cond_idx)))
         self._opt = None
 
     def _logits4(self, x):
@@ -181,15 +204,22 @@ class HybridWeightCalculator:
                  conditioning_dims: tuple[str, ...] = ("semantic", "task"),
                  condition_emb_dim: int = 32,
                  query_dim: int = 1024,
-                 llm_prior_fn=None):
-        """llm_prior_fn: 可选注入的 LLM 先验函数 f(query:str)->dict（测试可 mock）。"""
+                 llm_prior_fn=None,
+                 mlp_seed: int = DEFAULT_MLP_SEED):
+        """llm_prior_fn: 可选注入的 LLM 先验函数 f(query:str)->dict（测试可 mock）。
+
+        `mlp_seed`（D-066）：MLP 初始化种子，默认 `DEFAULT_MLP_SEED`。
+        研究上保留这个入口是为了做**种子敏感性检查** —— 结论若只在某个种子下成立，
+        说明它依赖初始化噪声而非机制本身，不能写进论文。
+        """
         self.alpha, self.beta = alpha, beta
         self.prior_samples = prior_samples
         self.lr = lr
         self.conditioning_dims = conditioning_dims
+        self.mlp_seed = int(mlp_seed)
         self.condition_store = ConditionStore(emb_dim=condition_emb_dim)
         self.mlp = _ConditionedMLP(query_dim=query_dim, condition_dim=condition_emb_dim,
-                                   conditioning_dims=conditioning_dims)
+                                   conditioning_dims=conditioning_dims, seed=self.mlp_seed)
         self._llm_client = llm_client
         self._llm_prior_fn = llm_prior_fn
         self._cached_prior: dict[str, float] | None = None
