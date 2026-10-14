@@ -1,0 +1,30 @@
+# D-072：λ=0 + 语义池 8 + 源软偏置 μ=0.5（默认 0.2）
+#   假设：选对源之后仍有损失，是因为混入的**错误源记忆占据了 K=3 名额**
+#   （oracle 候选池干净 → recall 0.8185；我们 3 源里常混着错的 → 0.3839）。
+#   μ·src_score 是"图结构先验"直接注入 Stage B 排序，加大 μ 应让正确源的记忆排前。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  quota_mu: 0.5
+  min_quota: 1
+  semantic_source_topk: 8
+  use_graph_neighbors: true
+budget:
+  default_tier: full
+  adaptive: false
+graph_provenance: "D-072 quota_mu=0.5"
