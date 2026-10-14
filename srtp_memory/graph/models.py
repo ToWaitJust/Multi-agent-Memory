@@ -141,6 +141,13 @@ class SourceSelection:
     lambda_: float = 0.7
     depth: int = 1
     degraded_static: bool = False     # 是否因 rel 方差过低退化为纯静态
+    # ★ D-067：退化判据的两个观测量暴露出来。
+    #   `rel_var_threshold=0.02` 在 config.py 里注释就写着"占位值，待附录 B 标定"，
+    #   从未标定过；而余弦相关度的方差量级只有 1e-3~1e-2，阈值 0.02 **必然**触发退化
+    #   → λ 被强行置 1.0（纯静态）→ 语义扩展补进来的候选（strength=0）永远排不进 top-k。
+    #   把 var 与 threshold 记在结果里，才能用真实数据标定阈值，而不是拍脑袋。
+    rel_var: float = 0.0              # 本次源相关度（cosine）的方差
+    rel_var_threshold: float = 0.02   # 本次实际使用的退化阈值
     rejected_edges: list[str] = field(default_factory=list)   # 环检测拒绝的 edge_id
     folded: dict[str, str] = field(default_factory=dict)      # 版本折叠映射
     semantic_expanded: list[str] = field(default_factory=list)
@@ -171,6 +178,9 @@ class SourceSelection:
             "folded": dict(self.folded),
             "semantic_expanded": list(self.semantic_expanded),
             "reason": self.reason,
+            # D-067：退化判据观测量（标定 rel_var_threshold 用）
+            "rel_var": self.rel_var,
+            "rel_var_threshold": self.rel_var_threshold,
         }
 
 

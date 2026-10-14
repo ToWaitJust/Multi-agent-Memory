@@ -116,11 +116,13 @@ class SourceSelector:
             rels.append(r if r is not None else 0.0)
         var = _variance(rels)
         degraded = False
-        thr = float(getattr(c, "rel_var_threshold", 0.02))
+        thr = float(getattr(c, "rel_var_threshold", 5e-4))   # D-067 标定值，原 0.02 退化率 100%
         if var < thr:
             lam, degraded = 1.0, True          # 区分度不足 → 纯静态
         sel.lambda_ = lam
         sel.degraded_static = degraded
+        sel.rel_var = var            # D-067：暴露判据观测量，供阈值标定
+        sel.rel_var_threshold = thr
 
         refs: list[SourceRef] = []
         for (nid, e), rel in zip(pairs, rels):
@@ -194,7 +196,7 @@ class _DefaultCfg:
     min_quota = 1
     strength_min = 0.0
     edge_types = None
-    rel_var_threshold = 0.02
+    rel_var_threshold = 5e-4   # D-067 标定值
 
 
 def _softmax(xs: list[float]) -> list[float]:

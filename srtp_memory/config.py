@@ -34,7 +34,13 @@ class GraphConfig(BaseModel):
         default_factory=lambda: ["derives_from", "depends_on", "references", "similar_to"])
     strength_min: float = 0.0         # 邻域展开的边强度下限
     summary_refresh_n: int = 20       # summary 重算触发：新增记忆数
-    rel_var_threshold: float = 0.02   # 占位值，待附录 B 标定
+    # ★ D-067 标定（analysis/calibrate_rel_var.py，LoCoMo conv0 60 条实测）：
+    #   源相关度（余弦）方差的实际量级是 2.7e-4 ~ 5.9e-3，而原阈值 0.02 →
+    #   **退化率 100%**：所有样本都被判为"区分度不足"→ λ 强制置 1.0（纯静态）
+    #   → 语义扩展补进来的候选（strength=0，只靠 relevance）永远排不进 top-k，
+    #     D-052 的 sem5 增益被整个吃掉（g4 ≡ g4_sem5）。
+    #   取 p10 分位 5e-4：退化率降到 ~12%，保留"真无区分度时才退化"的保护。
+    rel_var_threshold: float = 5e-4
     #: D-051：语义源扩展 —— 图邻域之外，再按 cos(emb(topic), emb(q)) 补进 N 个候选源。
     #: 默认 0（关闭，行为与改动前完全一致，保证既有消融结论可复现）。
     #: 背景：LoCoMo 实测入边邻居恒为 3（建边 top-3 所致）→ source_topk=3 等于全选

@@ -51,7 +51,8 @@ graph:
   edge_types: [derives_from, depends_on, references, similar_to]
   strength_min: 0.0            # 邻域展开的边强度下限
   summary_refresh_n: 20        # summary 重算触发：新增记忆数
-  rel_var_threshold: 0.02      # 源相关度方差低于此值 → λ 置 1（纯静态退化保护）
+  rel_var_threshold: 5e-4      # D-067 标定：实测 rel_var 量级 2.7e-4~5.9e-3，
+                               # 原 0.02 导致退化率 100%（λ 恒为 1，语义扩展失效）
   graph_dir_template: "data/graph/{user}"
   auto_link: true              # 建节点时自动粗识别建边
   fallback_all: true           # 邻域内无候选时退回全池（冷启动保护）

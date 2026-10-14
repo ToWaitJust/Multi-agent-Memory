@@ -32,7 +32,13 @@ class PerfTier(str, Enum):
 TIER_SPEC: dict[str, dict[str, Any]] = {
     PerfTier.FULL.value:     {"llm_prior": "call",  "candidate": 50, "lambda": 0.7, "label": "效果优先"},
     PerfTier.BALANCED.value: {"llm_prior": "cache", "candidate": 30, "lambda": 0.7, "label": "默认均衡"},
-    PerfTier.FAST.value:     {"llm_prior": "off",   "candidate": 20, "lambda": 1.0, "label": "速度优先"},
+    # ★ D-067：fast 档原来是 "lambda": 1.0（纯静态），等于**档位绑架了打分权重**。
+    #   λ 与"速度"毫无关系 —— 它决定 Stage A 用边强度还是语义相关度给源打分；
+    #   fast 档的意义只是跳过 LLM 先验（省网络），不该顺手把 λ 钉死。
+    #   实测后果：--tier fast 下 λ 恒为 1.0 → 语义扩展补进的候选（strength=0）
+    #   永远排在图邻域之后 → D-052 的 sem5 增益完全消失（g4 ≡ g4_sem5）。
+    #   改为 None = 不覆盖，回落到 config 的 quota_lambda（可用 force_lambda 再覆盖）。
+    PerfTier.FAST.value:     {"llm_prior": "off",   "candidate": 20, "lambda": None, "label": "速度优先"},
 }
 
 TIER_ORDER = [PerfTier.FULL.value, PerfTier.BALANCED.value, PerfTier.FAST.value]
@@ -125,10 +131,15 @@ class BudgetController:
         return int(self.spec["candidate"])
 
     @property
-    def lambda_override(self) -> float:
+    def lambda_override(self) -> "float | None":
+        """λ 覆盖值；`None` = 不覆盖（回落到 config 的 quota_lambda）。
+
+        D-067：fast 档的 lambda 设为 None（不再钉死 1.0），故此处必须容忍 None。
+        """
         if self.force_lambda is not None:
             return float(self.force_lambda)
-        return float(self.spec["lambda"])
+        v = self.spec.get("lambda")
+        return None if v is None else float(v)
 
     def set_tier(self, tier: str, reason: str = "manual") -> None:
         if tier not in TIER_SPEC or tier == self.tier:
