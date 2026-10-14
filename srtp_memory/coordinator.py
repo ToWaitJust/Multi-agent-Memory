@@ -148,10 +148,12 @@ class MemoryCoordinator:
                    else (getattr(gc, "quota_mu", 0.2) if gc else 0.2))
         if self.graph_enabled:
             t0 = _now_ms()
+            # D-070：记忆级源 relevance（topic 级 emb 是摘要语义，分辨率不足）
+            node_rel = self._memory_level_relevance(gc, query_emb)
             sel = self.source_selector.select(
                 cur_node, _to_list(query_emb), K=self.injection_cap,
                 mode=mode, lambda_override=lambda_override,
-                manual_sources=manual_sources,
+                manual_sources=manual_sources, node_relevance=node_rel,
             )
             res.sources = [s.to_dict() for s in sel.sources]
             res.src_scores = {s.node_id: round(s.src_score, 6) for s in sel.sources}
@@ -262,6 +264,52 @@ class MemoryCoordinator:
         return res
 
     # ------------------------------------------------------------------
+
+    def _memory_level_relevance(self, gc, query_emb) -> Optional[dict]:
+        """D-070：按"节点下**记忆**与 query 的余弦"给节点打分，替代 topic 级 emb。
+
+        topic 级 emb 是会话**摘要**语义，而选源真正要回答的是"这个节点下有没有与
+        query 相关的记忆" —— 两者差一层，前者分辨率不足（oracle 0.9029 vs 纯语义 ~0.40
+        的缺口里，这部分是**可修复**的表征损失，不是方法上限）。
+
+        返回 `{node_id: rel}`，`source_relevance == "topic"` 或无可算向量时返回 None
+        （None 表示"不覆盖"，选源器回落 topic 级 —— 保证默认行为逐位不变）。
+        """
+        mode = str(getattr(gc, "source_relevance", "topic") or "topic")
+        if mode == "topic" or query_emb is None:
+            return None
+        q = _to_list(query_emb)
+        if not q:
+            return None
+        try:
+            import numpy as np
+        except Exception:                       # pragma: no cover - numpy 必装，兜底而已
+            return None
+        try:
+            store = self.source_selector.store
+            nodes = list(store.nodes())
+        except Exception:
+            return None
+
+        qv = np.asarray(q, dtype=np.float32)
+        qn = float(np.linalg.norm(qv)) or 1.0
+        qv = qv / qn
+        out: dict[str, float] = {}
+        for node in nodes:
+            recs = self.resident_pool.by_node(node.node_id)
+            embs = [np.asarray(r.embedding, dtype=np.float32)
+                    for r in recs if getattr(r, "embedding", None) is not None]
+            if not embs:
+                continue
+            M = np.stack(embs)
+            M /= (np.linalg.norm(M, axis=1, keepdims=True) + 1e-12)
+            sims = M @ qv
+            if mode == "memory_top3":
+                top = np.sort(sims)[::-1][:3]
+                out[node.node_id] = float(top.mean())
+            else:                                # memory_max
+                out[node.node_id] = float(sims.max())
+        return out or None
 
     def _recall(self, query: str, scope, top_k: int, query_emb, scoped: bool = False):
         """召回。

@@ -53,6 +53,14 @@ class GraphConfig(BaseModel):
     #: 这是回答"λ=0 时图还有没有用"的唯一干净实验（λ=0 下 src_score 纯 relevance，
     #: 若此时关掉图邻域指标不变，则说明图结构在 LoCoMo 上对选源零贡献）。
     use_graph_neighbors: bool = True
+    #: D-070：源 relevance 的计算粒度。
+    #:   "topic"（默认，D-052 原行为）→ cos(emb(topic_node), emb(q))，只看会话摘要语义；
+    #:   "memory_max" → max over m∈node 的 cos(emb(m), emb(q))，直接问"这节点下有没有相关记忆"；
+    #:   "memory_top3" → 该节点下 top-3 记忆余弦的均值（抑制单条偶然高分，略微偏好记忆多的节点）。
+    #: 动机：选源错了后面全错（候选只在选中源内召回）。topic 级 emb 是**摘要语义**，
+    #:   与"哪条记忆真正命中"差一层；oracle 选源 recall 0.9029 vs 纯语义实际 ~0.40，
+    #:   这 0.5 的缺口里，相当部分可能是 topic 级表征的分辨率不足造成的可修复损失。
+    source_relevance: str = "topic"
     #: D-069：语义近邻缺 strength 时的填补方式。
     #:   "zero"（默认，D-052 原行为）→ src_score = λ·0 + (1-λ)·rel，λ 大时被图邻域源压制；
     #:   "relevance" → src_score = λ·rel + (1-λ)·rel = rel，与 λ 无关，语义源公平竞争。

@@ -32,12 +32,15 @@ class SourceSelector:
     def select(self, cur_node: str, query_emb: Optional[list[float]],
                K: int = 10, mode: Optional[str] = None,
                lambda_override: Optional[float] = None,
-               manual_sources: Optional[Iterable[str]] = None) -> SourceSelection:
+               manual_sources: Optional[Iterable[str]] = None,
+               node_relevance: Optional[dict] = None) -> SourceSelection:
         """产出源集合与配额/权重。
 
         - `manual_sources` 非空 → `source_mode=manual`：用户直接指定源（上限仍是 source_topk）
         - `mode` 覆盖配置的 `quota_mode`
         - `lambda_override` 供均衡档 B3「纯静态」使用
+        - `node_relevance`（D-070）：外部算好的**记忆级**源相关度 `{node_id: rel}`。
+          提供时优先用它替代 `cos(emb(topic), emb(q))`；未覆盖的节点仍回落 topic 级。
         """
         c = self.cfg
         mode = mode or getattr(c, "quota_mode", "soft_bias")
@@ -63,6 +66,15 @@ class SourceSelector:
             e.edge_id for e in self.store.edges()
             if not e.in_neighborhood and (e.src == cur or e.dst == cur)
         ]
+
+        # D-070：relevance 统一入口 —— 优先记忆级（外部算好），未覆盖则回落 topic 级
+        def _rel_for(nid: str):
+            if node_relevance is not None:
+                v = node_relevance.get(nid)
+                if v is not None:
+                    return float(v)
+            node = self.store.get_node(nid)
+            return cosine(node.emb if node else None, query_emb)
 
         # ② 源集合确定：manual 优先
         if manual_sources:
@@ -94,7 +106,7 @@ class SourceSelector:
                     nid = folded.get(node.node_id, node.node_id)
                     if nid in have or nid == cur:
                         continue
-                    r = cosine(node.emb, query_emb)
+                    r = _rel_for(nid)          # D-070：记忆级优先
                     if r is None:
                         continue
                     scored.append((r, nid))
@@ -112,8 +124,7 @@ class SourceSelector:
                     else getattr(c, "quota_lambda", 0.7))
         rels: list[float] = []
         for nid, _e in pairs:
-            node = self.store.get_node(nid)
-            r = cosine(node.emb if node else None, query_emb)
+            r = _rel_for(nid)                  # D-070：记忆级优先
             rels.append(r if r is not None else 0.0)
         var = _variance(rels)
         degraded = False
