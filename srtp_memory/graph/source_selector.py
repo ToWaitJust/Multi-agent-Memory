@@ -77,7 +77,8 @@ class SourceSelector:
                     # 手动指定的源即使没有 active 边也允许（视为 strength=0 的弱源）
                     pairs.append((real, None))
         else:
-            pairs = list(neigh)
+            # D-069：use_graph_neighbors=False → 只留语义近邻（决定性对照用）
+            pairs = list(neigh) if getattr(c, "use_graph_neighbors", True) else []
             # ①′ 语义源扩展（D-051）：图邻域之外的语义近邻也纳入候选源池。
             #   动机：LoCoMo 实测「入边邻居恒为 3」（建边 top-3 所致），source_topk=3 等于全选
             #   → src_score 从未参与选择（λ/topk/方差阈值调遍，src_hit 恒 0.2744）。
@@ -125,8 +126,15 @@ class SourceSelector:
         sel.rel_var_threshold = thr
 
         refs: list[SourceRef] = []
+        fill = str(getattr(c, "semantic_strength_fill", "zero") or "zero")
         for (nid, e), rel in zip(pairs, rels):
-            st = float(e.strength) if e is not None else 0.0
+            if e is not None:
+                st = float(e.strength)
+            elif fill == "relevance":
+                # D-069：无结构证据 → 用内容证据填补，而非判 0（判 0 是未检验的强先验）
+                st = float(rel)
+            else:
+                st = 0.0
             refs.append(SourceRef(
                 node_id=nid, strength=st, relevance=rel,
                 src_score=lam * st + (1.0 - lam) * rel,

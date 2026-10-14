@@ -48,6 +48,17 @@ class GraphConfig(BaseModel):
     #:   实测上界：语义 top-3 覆盖 67.7%、top-5 覆盖 80.6%（Jaccard 建边 top-3 仅 32.3%）。
     #: 注意：语义近邻的 strength 视为 0，只靠 relevance 竞争，不篡改图边强度语义。
     semantic_source_topk: int = 0
+    #: D-069：是否把"图邻域（入边上游）"纳入候选源池。默认 True。
+    #: 置 False → 候选源池**只剩语义近邻**，用于做「图结构是否有独立贡献」的决定性对照。
+    #: 这是回答"λ=0 时图还有没有用"的唯一干净实验（λ=0 下 src_score 纯 relevance，
+    #: 若此时关掉图邻域指标不变，则说明图结构在 LoCoMo 上对选源零贡献）。
+    use_graph_neighbors: bool = True
+    #: D-069：语义近邻缺 strength 时的填补方式。
+    #:   "zero"（默认，D-052 原行为）→ src_score = λ·0 + (1-λ)·rel，λ 大时被图邻域源压制；
+    #:   "relevance" → src_score = λ·rel + (1-λ)·rel = rel，与 λ 无关，语义源公平竞争。
+    #: 语义依据是：没有结构证据的源，其"结构分"应当用**内容证据**填补，而不是判 0 分
+    #: —— 判 0 等于凭空引入一个"无结构=无价值"的强先验，这是个未被检验的假设。
+    semantic_strength_fill: str = "zero"
     # ---- D-036（F2）：多因素边强度权重 ----
     # strength = clamp01(bias + Σ wᵢ·fᵢ)。默认只给 f_topic 权重 → **退化为现状**（向后兼容）；
     # 给 f_interact 权重即启用"行为证据"（记忆被下游调度真实引用过多少次）。

@@ -1,0 +1,4 @@
+# core.autocrlf=true 会把 checkout 的文本文件转成 CRLF，
+# 但 shell 脚本带 CRLF 会导致 `#!/usr/bin/env bash\r` 解析失败（shebang 找不到解释器）。
+# 这里强制 .sh 始终用 LF，与 autocrlf 无关。
+*.sh text eol=lf
