@@ -132,15 +132,19 @@ def main() -> int:
         nb_ent = {s for v, s in cand_e[:args.topk] if v > 0}
 
         # --- 策略 4：时序 ∪ 实体 ---
-        nb_mix = list(nb_time) + [s for s in nb_ent if s not in nb_time]
+        # ⚠️ 必须 sorted()：直接 list(set) 的顺序受 PYTHONHASHSEED 影响，
+        #    切片取前 N 会跨进程抖动（D-074 实测同一数据集两次跑出 0.1842 / 0.2237）。
+        nb_mix = sorted(nb_time) + [s for s in sorted(nb_ent) if s not in nb_time]
         nb_mix = set(nb_mix[:max(args.topk, len(nb_time))])
 
         # --- 策略 5：Jaccard ∪ 实体 ---
-        nb_jac_ent = list(nb_jac) + [s for s in nb_ent if s not in nb_jac]
+        nb_jac_ent = sorted(nb_jac) + [s for s in sorted(nb_ent) if s not in nb_jac]
         nb_jac_ent = set(nb_jac_ent[:max(args.topk, len(nb_jac))])
 
         for name, nb in (("jaccard", nb_jac), ("temporal", nb_time), ("entity", nb_ent),
-                         ("temporal+entity", nb_mix), ("jaccard+entity", nb_jac_ent)):
+                         ("temporal+entity", nb_mix), ("jaccard+entity", nb_jac_ent),
+                         ("dataset_edges", set(ep.get("edges") and
+                                               [e["src"] for e in ep["edges"] if e["dst"] == cur] or []))):
             ok = any(s in nb for s in rel_src)
             # 也统计"全中"（多源场景更有意义）
             okall = all(s in nb for s in rel_src)
@@ -153,14 +157,16 @@ def main() -> int:
     print(f"节点={len(order)}  边={len(edges)}  邻域大小 top-{args.topk}")
     print()
     print(f"{'策略':<18}{'命中(任意源)':>14}{'覆盖率':>10}")
-    for name in ("jaccard", "temporal", "entity", "temporal+entity", "jaccard+entity"):
+    for name in ("jaccard", "temporal", "entity", "temporal+entity", "jaccard+entity",
+                 "dataset_edges"):
         r = hit[name] / tot if tot else 0.0
         print(f"{name:<18}{hit[name]:>14}{r:>10.4f}")
 
     if tot_by_scene:
         print()
         print("分场景覆盖率（命中任意源）")
-        names = ("jaccard", "temporal", "entity", "temporal+entity", "jaccard+entity")
+        names = ("jaccard", "temporal", "entity", "temporal+entity", "jaccard+entity",
+                 "dataset_edges")
         print(f"{'scene':<14}{'n':>5}" + "".join(f"{n:>18}" for n in names))
         for scene, n in sorted(tot_by_scene.items(), key=lambda x: -x[1]):
             row = "".join(f"{hit_by_scene[scene][nm] / n:>18.4f}" for nm in names)

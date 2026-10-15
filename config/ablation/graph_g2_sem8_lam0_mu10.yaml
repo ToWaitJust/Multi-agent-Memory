@@ -1,0 +1,28 @@
+# D-074 阶梯消融 · 第 1 级 + 强源偏置：单源 + μ=1.0
+#   与 graph_g4_sem8_lam0_mu10 构成 2×2：{单源, 多源} × {μ=0.2, μ=1.0}
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 1
+  quota_mode: strength
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  quota_mu: 1.0
+  min_quota: 1
+  semantic_source_topk: 8
+  use_graph_neighbors: true
+budget:
+  default_tier: full
+  adaptive: false
+graph_provenance: "D-074 single-source st=1 lam0 sem8 mu1.0"
