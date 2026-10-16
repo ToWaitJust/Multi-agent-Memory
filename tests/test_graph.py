@@ -302,7 +302,10 @@ def test_budget_tiers_and_cache():
     b = BudgetController(cfg=BudgetConfig(), tier="balanced")
     assert b.spec["candidate"] == 30 and b.spec["llm_prior"] == "cache"
     b.set_tier("fast", "test")
-    assert b.spec["candidate"] == 20 and b.spec["lambda"] == 1.0
+    # D-067：fast 档**不再硬编码 lambda=1.0**。性能档位只该管"跳不跳 LLM 先验"，
+    # 与"用边强度还是语义相关度给源打分"（lambda）无关；原实现导致所有
+    # `--tier fast` 实验的 quota_lambda 配置全部失效。None = 不覆盖，回落 config。
+    assert b.spec["candidate"] == 20 and b.spec["lambda"] is None
 
     key = PriorCache.norm_key("  记忆 调度  ", "u|s|b")
     assert key == PriorCache.norm_key("记忆 调度", "u|s|b"), "归一化后应同 key（空格/大小写）"
