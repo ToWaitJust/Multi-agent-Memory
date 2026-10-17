@@ -22,7 +22,7 @@ for i in $(seq 1 40); do
   TOKEN=$(cat data/runs/_gh_token.txt 2>/dev/null)
   git -c "http.proxy=socks5h://127.0.0.1:$PORT" -c "https.proxy=socks5h://127.0.0.1:$PORT" \
       -c http.version=HTTP/1.1 -c http.postBuffer=524288000 \
-      push "https://x-access-token:${TOKEN}@github.com/ToWaitJust/Multi-agent-Memory.git" main >> "$LOG" 2>&1
+      push "https://x-access-token:${TOKEN}@github.com/ToWaitJust/Multi-agent-Memory.git" HEAD:refs/heads/main >> "$LOG" 2>&1
   rc=$?
   echo "[$(date '+%T')] push exit=$rc" >> "$LOG"
   if [ $rc -eq 0 ]; then

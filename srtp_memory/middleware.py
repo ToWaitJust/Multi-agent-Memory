@@ -82,6 +82,7 @@ class MemorySchedulingMiddleware:
                 prior_samples=self.config.llm_prior_samples,
                 conditioning_dims=self.config.conditioning_dims,
                 condition_emb_dim=self.config.condition_emb_dim,
+                mlp_seed=self.config.mlp_seed,      # D-078：种子敏感性检查入口
                 llm_prior_fn=llm_prior_fn,
             )
         else:

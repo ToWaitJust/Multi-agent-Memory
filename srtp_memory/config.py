@@ -149,6 +149,11 @@ class SchedulingConfig(BaseModel):
     # ---- 个性化（condition，V2.1 确定 V1 即实现）----
     conditioning_dims: tuple[str, ...] = ("semantic", "task")  # 仅这两维随 condition 调制
     condition_emb_dim: int = 32       # condition_emb 维度
+    #: D-078：**可复现性种子**。D-066 发现 MLP 初始化未播种会让跨进程权重不同、
+    #: 进而 top-K 翻转；修复时把种子固定成 42 并用 `torch.random.fork_rng()` 隔离。
+    #: 这个入口是为了做**种子敏感性检查**：结论若只在某个种子下成立，
+    #: 说明它依赖初始化噪声而非机制本身，**不能写进论文**。
+    mlp_seed: int = 42
 
     # ---- 图结构（优化方案；graph.enabled=False 时行为与改造前一致）----
     graph: GraphConfig = Field(default_factory=GraphConfig)
