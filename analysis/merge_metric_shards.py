@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 
@@ -31,13 +32,31 @@ def main() -> int:
 
     # group -> {conv: path}
     by_group: dict[str, dict[int, Path]] = {}
-    pat = re.compile(rf"^{re.escape(args.prefix)}(\d+)_(.+)\.jsonl$")
+    # 文件名可能是 <prefix><conv>_<group>.jsonl，也可能只有 <prefix><conv>.jsonl
+    # （写批处理脚本时容易漏掉组名）—— 后者从**内容首行的 group 字段**取，更可靠。
+    pat = re.compile(rf"^{re.escape(args.prefix)}(\d+)(?:_(.+))?\.jsonl$")
     for f in files:
         m = pat.match(f.name)
         if not m:
             print(f"  skip（命名不符）: {f.name}")
             continue
-        by_group.setdefault(m.group(2), {})[int(m.group(1))] = f
+        conv = int(m.group(1))
+        group = m.group(2)
+        if not group:
+            # ⚠️ 只捕获"数据问题"，不捕获编程错误（NameError 之类）。
+            #    之前用 `except Exception` 把一个漏 import json 的编程错误
+            #    静默变成了"无法确定 group"，排查花了很久。
+            try:
+                with f.open(encoding="utf-8") as fh:
+                    first = fh.readline().strip()
+                group = json.loads(first).get("group") if first else None
+            except (OSError, ValueError) as exc:      # 文件读不了 / 首行不是合法 JSON
+                print(f"  skip（{type(exc).__name__}: {exc}）: {f.name}")
+                continue
+            if not group:
+                print(f"  skip（首行无 group 字段）: {f.name}")
+                continue
+        by_group.setdefault(group, {})[conv] = f
 
     print(f"发现 {len(by_group)} 组：")
     for g, per_conv in sorted(by_group.items()):
