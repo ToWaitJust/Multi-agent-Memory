@@ -51,6 +51,9 @@ class ScheduleResult:
     scope_size: int = 0                                   # 邻域候选池规模
     scope_ratio: float = 0.0                              # kept / scope_size
     quota_dropped: int = 0                                # 被硬配额筛掉的候选条数（D-030）
+    # ---- D-084 跨 agent 本体 ----
+    cur_agent: str = ""                                   # 当前发起调度的 agent
+    n_access_filtered: int = 0                            # 因访问边界被剔除的候选条数
     stage_a: dict = field(default_factory=dict)
     perf_tier: str = ""
     llm_calls: int = 0
@@ -79,6 +82,9 @@ class ScheduleResult:
             "src_scores": self.src_scores,
             "scope_size": self.scope_size,
             "scope_ratio": self.scope_ratio,
+            # D-084：判据值暴露出来供审计（否则"边界有没有生效"无法验证）
+            "cur_agent": self.cur_agent,
+            "n_access_filtered": self.n_access_filtered,
             "stage_a": self.stage_a,
             "perf_tier": self.perf_tier,
             "llm_calls": self.llm_calls,
@@ -132,11 +138,19 @@ class MemoryCoordinator:
                  quota_mode: Optional[str] = None,
                  quota_mu: Optional[float] = None,
                  manual_sources=None,
-                 lambda_override: Optional[float] = None) -> ScheduleResult:
-        """① (Stage A 选源) → ② 常驻池召回 → ③ 四维打分 → ④ 选择 → ⑤ 共享池 → ⑥ 埋点。"""
+                 lambda_override: Optional[float] = None,
+                 cur_agent: Optional[str] = None,
+                 enforce_access: bool = False) -> ScheduleResult:
+        """① (Stage A 选源) → ② 常驻池召回 → ③ 四维打分 → ④ 选择 → ⑤ 共享池 → ⑥ 埋点。
+
+        D-084：`enforce_access=True` 时在 **② 之后、③ 之前**按访问边界剔除越界记忆 ——
+        越界记忆不参与打分排序、不占注入名额、绝不进入注入集。
+        这是"跨 agent 记忆分配"区别于普通检索调度的核心约束。
+        """
         res = ScheduleResult(query=query, query_emb=query_emb, task_tag=task_tag,
                              condition_key=condition, enabled_dims=enabled_dims,
-                             cur_node=cur_node, graph_enabled=self.graph_enabled)
+                             cur_node=cur_node, graph_enabled=self.graph_enabled,
+                             cur_agent=cur_agent or "")
         cfg = self.graph_cfg
         gc = getattr(cfg, "graph", cfg) if cfg is not None else None   # 兼容传整配置
 
@@ -178,6 +192,11 @@ class MemoryCoordinator:
         res.scope_size = _safe_len(scope)
         scoped = self.graph_enabled and bool(scope_nodes)
         candidates = self._recall(query, scope, top_k, query_emb, scoped=scoped)
+        # D-084 访问边界：越界记忆在**打分前**剔除（不参与排序、不占名额、绝不注入）
+        if enforce_access:
+            before = len(candidates)
+            candidates = [c for c in candidates if _readable_by(c, cur_agent)]
+            res.n_access_filtered = before - len(candidates)
         res.candidates = candidates
         res.latency_ms["recall"] = _now_ms() - t0
 
@@ -349,6 +368,27 @@ class MemoryCoordinator:
 
 
 # ------------------------------------------------------------------ helpers
+
+
+def _readable_by(mem, agent_id: Optional[str]) -> bool:
+    """D-084 访问边界判据：某条记忆对某个 agent 是否可读。
+
+    public     -> 任何 agent 可读
+    private    -> 仅该记忆所属 agent（agent_id）可读
+    restricted -> 仅 agent_scope 白名单内的 agent 可读
+
+    ★ 缺失字段时一律按 public 处理：旧数据集/旧调用逐位不变（零回归的前提）。
+    """
+    acc = getattr(mem, "access", "public") or "public"
+    if acc == "public":
+        return True
+    if not agent_id:          # 未知当前 agent → 保守放行（交由上层决定是否开启）
+        return True
+    if acc == "private":
+        return getattr(mem, "agent_id", "") == agent_id
+    if acc == "restricted":
+        return agent_id in (getattr(mem, "agent_scope", None) or [])
+    return True
 
 
 def _accepts_query_emb(retriever) -> bool:

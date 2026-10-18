@@ -168,7 +168,8 @@ class MemorySchedulingMiddleware:
                       enabled_dims: set[str] | None = None,
                       condition: ConditionKey | None = None,
                       cur_node: str | None = None,
-                      manual_sources=None) -> ScheduleResult:
+                      manual_sources=None,
+                      cur_agent: str | None = None) -> ScheduleResult:
         """一次完整调度：预算档位 → (Stage A) → LLM 先验(门控/缓存) → 协调器 schedule。"""
         import time
         now = now if now is not None else time.time()
@@ -203,6 +204,8 @@ class MemorySchedulingMiddleware:
             top_k=top_k, cur_node=cur_node or self.cur_node,
             manual_sources=manual_sources,
             lambda_override=lambda_override,
+            cur_agent=cur_agent,
+            enforce_access=self.config.enforce_access_boundary,   # D-084
         )
         if self.budget is not None:
             self.budget.note_latency(res.latency_ms.get("total", 0.0))
@@ -335,7 +338,10 @@ class MemorySchedulingMiddleware:
                    task_tag: str | None = None, path: str = "memory.md",
                    timestamp: float | None = None,
                    node_id: str | None = None,
-                   persist: bool = True) -> "MemoryCandidate":
+                   persist: bool = True,
+                   agent_id: str = "", access: str = "public",
+                   agent_scope: list | None = None,
+                   operator: str = "semantic") -> "MemoryCandidate":
         """写入一条记忆（真实场景由 ReMe auto_memory / 下游节点回写触发）。
 
         关键：入库即算 embedding 并 upsert 进常驻池向量索引 —— 否则 retriever.vector
@@ -360,6 +366,9 @@ class MemorySchedulingMiddleware:
             memory_id=mid, text=text, path=path, timestamp=ts,
             task_tag=task_tag, user_id=self.user_id, session_id=self.session_id,
             embedding=emb, owner_node=owner,
+            # D-084 跨 agent 本体：归属 agent + 访问边界 + 异质算子（默认全兼容旧行为）
+            agent_id=agent_id, access=access or "public",
+            agent_scope=list(agent_scope or []), operator=operator or "semantic",
         )
         self.resident_pool.upsert(cand, persist=persist)
         if self.budget is not None and not hit:

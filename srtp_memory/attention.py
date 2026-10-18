@@ -7,7 +7,7 @@ V2.1：语义头内部系数用 w_cos/w_vec/w_bm25，与全局 α/β（先验/�
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -45,6 +45,12 @@ class MemoryCandidate:
     # ---- 图架构新增（优化方案 §2.1；带默认值，保证旧数据 / 旧调用完全兼容）----
     owner_node: str = "main"  # ★ 生产者节点：该记忆归哪个会话节点的"专属记忆"（大池 + 标记）
     producer_run: str = ""    # 产出它的调度轮次 id（溯源用，可选）
+    # ---- 跨 agent 本体（D-084）：归属 agent + 访问边界 + 异质检索算子 ----
+    # 三者都带默认值 → 旧数据集（无这些字段）与旧调用**行为完全不变**，零回归。
+    agent_id: str = ""        # 该记忆归属哪个 agent（跨 agent 分配的归属单位）
+    access: str = "public"    # 访问边界：public | private（仅 owner agent）| restricted（白名单）
+    agent_scope: list[str] = field(default_factory=list)  # restricted 的可读 agent 白名单
+    operator: str = "semantic"  # 异质检索算子：semantic（向量）| structured（键值精确）
 
 
 class MultiHeadAttentionMemoryScorer:

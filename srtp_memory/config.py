@@ -116,6 +116,12 @@ class SchedulingConfig(BaseModel):
     # 排不进 kept。既然**版本消歧已由级联过滤（基于时间戳的硬规则）保证**，
     # time 就不该再参与打分 —— 与"多维约束用过滤、不用打分"的总体设计哲学一致。
     attention_disabled_dims: list[str] = Field(default_factory=list)
+
+    # D-084 跨 agent 本体：是否强制执行**访问边界**（调度时剔除当前 agent 无权读的记忆）。
+    # 默认 False → 旧数据集（记忆无 access 字段 / 全 public）行为逐位不变。
+    # 开启后：private 仅 owner agent 可读、restricted 仅白名单 agent 可读；
+    # 越界记忆在打分前即被剔除，不会进入候选与注入集。
+    enforce_access_boundary: bool = False
     cascade_task_filter: bool = True      # 口径隔离（异 task_tag 出局）
     cascade_version_filter: bool = True   # 版本消歧（同事实旧版本出局）
     cascade_version_cos: float = 0.9      # "同一事实的多版本"判定阈值

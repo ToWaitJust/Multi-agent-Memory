@@ -143,9 +143,15 @@ def run_group(group_name: str, cfg_path: Path, episodes: list[dict],
             #     persist=False：批量灌库必须延后落盘，否则 upsert 每次都全量写盘
             #     → O(n²·d) 磁盘写（280 条记忆 × 1024 维向量，实测单 episode 写数百 MB）。
             for m in ep["corpus"]:
+                # D-084：跨 agent 本体的归属/边界/算子随灌库一起带入。
+                # 旧数据集无这些字段 → get 取默认值（public/semantic/"")，行为不变。
                 mid.add_memory(text=m["text"], memory_id=m["memory_id"],
                                task_tag=m["task_tag"], node_id=m["owner_node"],
-                               timestamp=m.get("timestamp"), persist=False)
+                               timestamp=m.get("timestamp"), persist=False,
+                               agent_id=m.get("agent_id", ""),
+                               access=m.get("access", "public"),
+                               agent_scope=m.get("agent_scope") or [],
+                               operator=m.get("operator", "semantic"))
             mid.resident_pool.persist()      # 灌库结束，一次性落盘
 
             # (3) 调度
@@ -188,7 +194,8 @@ def run_group(group_name: str, cfg_path: Path, episodes: list[dict],
             res = mid.schedule_once(ep["query"], query_emb=q_emb,
                                     task_tag=ep["task_tag"],
                                     condition=cond, manual_sources=man,
-                                    now=ep.get("now"))
+                                    now=ep.get("now"),
+                                    cur_agent=ep.get("cur_agent"))
             lat = (time.time() - t0) * 1000
 
             kept_ids = [m.memory_id for m in res.kept]
@@ -221,6 +228,12 @@ def run_group(group_name: str, cfg_path: Path, episodes: list[dict],
                 "selected_sources": selected,
                 "relevant_sources": list(ep["relevant_sources"]),
                 "injected_tokens": res.injected_tokens,
+                # ---- D-084 跨 agent 本体审计字段 ----
+                "cur_agent": ep.get("cur_agent", ""),
+                "n_access_filtered": getattr(res, "n_access_filtered", 0),
+                # 越界注入：kept 里命中 forbidden（当前 agent 无权读）的条数。
+                # 这是 SE_boundary 场景的主判据 —— 调度器守不守访问域。
+                "violations": len(set(kept_ids) & set(ep.get("forbidden") or [])),
                 "llm_calls": res.llm_calls,
                 "embed_calls_miss": res.embed_calls_miss,
                 "perf_tier": res.perf_tier,
