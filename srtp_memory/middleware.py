@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
+from pathlib import Path
+
 from .config import SchedulingConfig
 from .condition import ConditionKey
 from .coordinator import MemoryCoordinator, ScheduleResult
@@ -88,8 +90,15 @@ class MemorySchedulingMiddleware:
             # D-080：加载离线蒸馏好的 MLP 权重（可学习权重真正生效的地方）
             ckpt = (getattr(self.config, "mlp_ckpt", "") or "").strip()
             if ckpt:
-                meta = self.weights.load_ckpt(ckpt)
-                self._mlp_ckpt_meta = {"path": ckpt, **meta}
+                # 配置里写相对路径（项目根），避免把机器相关绝对路径写进 YAML
+                p = Path(ckpt)
+                if not p.is_absolute():
+                    p = Path(__file__).resolve().parents[1] / p
+                if not p.exists():
+                    raise FileNotFoundError(
+                        f"mlp_ckpt 不存在：{p}（先跑 `python -m analysis.pretrain_mlp` 生成）")
+                meta = self.weights.load_ckpt(str(p))
+                self._mlp_ckpt_meta = {"path": str(p), **meta}
         else:
             self.weights = get_plugin(self.config.weight_impl)
 

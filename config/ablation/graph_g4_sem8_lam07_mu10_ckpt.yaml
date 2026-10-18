@@ -1,0 +1,33 @@
+# D-079 合成集重验（typed 硬约束语料）
+#   目的：LoCoMo 上 λ=0 最优（Jaccard 边有害），但在**有真实 typed 边**的语料上，
+#   边强度是否真的有价值？这是"边的语义必须与任务需求同轴"这条结论的另一半证据。
+#   合成集：50 episodes / 22 节点 / 46 边（depends_on 28、derives_from 5、references 7、similar_to 6）
+#   场景：fact 35 / SA_time 6（时间演进）/ SB_task 4（口径隔离）/ SC_chain 3 / SF_skew 2
+#   本组：quota_lambda=0.7  quota_mu=1.0  （其余全同）
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+mlp_seed: 42
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.7
+  quota_tau: 0.5
+  quota_mu: 1.0
+  min_quota: 1
+  semantic_source_topk: 8
+budget:
+  default_tier: full
+  adaptive: false
+mlp_ckpt: data/mlp_ckpt/llm_prior_seed42.pt
+graph_provenance: "D-079b 合成集加语义源扩展 lam=0.7 mu=1.0"

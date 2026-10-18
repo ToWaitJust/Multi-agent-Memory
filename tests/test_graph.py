@@ -307,6 +307,22 @@ def test_budget_tiers_and_cache():
     # `--tier fast` 实验的 quota_lambda 配置全部失效。None = 不覆盖，回落 config。
     assert b.spec["candidate"] == 20 and b.spec["lambda"] is None
 
+
+def test_no_tier_hijacks_lambda():
+    """D-081：**任何**性能档位都不得覆盖 lambda。
+
+    D-067 只修了 fast 档（原本 lambda=1.0），漏了 full/balanced（原本 lambda=0.7）——
+    实测 full 档被强行按 λ=0.7 选源，语义扩展补进的候选（strength=0）被压制，
+    结果退回纯静态基线（recall 0.2142 / src_hit 0.2744）。
+
+    这条测试锁住"三档全部为 None"，防止同类缺陷第三次回归。
+    """
+    from srtp_memory.graph.budget import TIER_SPEC
+    for tier, spec in TIER_SPEC.items():
+        assert spec["lambda"] is None, f"{tier} 档仍在覆盖 lambda={spec['lambda']}"
+    # 档位之间只应影响 LLM 先验策略与候选数，不应影响打分权重
+    assert {s["llm_prior"] for s in TIER_SPEC.values()} == {"call", "cache", "off"}
+
     key = PriorCache.norm_key("  记忆 调度  ", "u|s|b")
     assert key == PriorCache.norm_key("记忆 调度", "u|s|b"), "归一化后应同 key（空格/大小写）"
     b.cache.put(key, dict(PRIOR))

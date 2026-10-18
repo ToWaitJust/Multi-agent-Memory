@@ -50,27 +50,31 @@ def _load_dotenv() -> None:
         pass
 
 
-def _read_queries(path: Path, n: int | None) -> list[dict]:
+def _read_queries(paths: list[Path], n: int | None) -> list[dict]:
+    """读取一个或多个数据集的 query（`--train a.jsonl,b.jsonl`）。"""
     out = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        ep = json.loads(line)
-        out.append({
-            "query": ep.get("query", ""),
-            "user_id": ep.get("user_id", "u"),
-            "scenario_id": ep.get("scenario", "s"),
-            "business_id": ep.get("business", "b"),
-        })
-        if n and len(out) >= n:
-            break
+    for path in paths:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            ep = json.loads(line)
+            out.append({
+                "query": ep.get("query", ""),
+                "user_id": ep.get("user_id", "u"),
+                "scenario_id": ep.get("scenario", "s"),
+                "business_id": ep.get("business", "b"),
+            })
+            if n and len(out) >= n:
+                return out
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--train", default="data/locomo_conv0.jsonl")
-    ap.add_argument("--test", default="data/locomo_conv1.jsonl")
+    ap.add_argument("--train", default="data/locomo_conv0.jsonl",
+                    help="训练集 jsonl，可用逗号分隔多个")
+    ap.add_argument("--test", default="data/locomo_conv1.jsonl",
+                    help="测试集 jsonl（用**未参与训练**的对话，检验跨对话泛化）")
     ap.add_argument("--n-train", type=int, default=500)
     ap.add_argument("--n-test", type=int, default=200)
     ap.add_argument("--epochs", type=int, default=80)
@@ -95,8 +99,8 @@ def main() -> int:
 
     embed = get_plugin("embed.dashscope")
 
-    train_qs = _read_queries(ROOT / args.train, args.n_train)
-    test_qs = _read_queries(ROOT / args.test, args.n_test)
+    train_qs = _read_queries([ROOT / p for p in args.train.split(",")], args.n_train)
+    test_qs = _read_queries([ROOT / p for p in args.test.split(",")], args.n_test)
     if not train_qs or not test_qs:
         print("FATAL: 训练集或测试集为空")
         return 1

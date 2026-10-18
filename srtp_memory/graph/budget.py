@@ -30,14 +30,15 @@ class PerfTier(str, Enum):
 
 #: 各档参数。B 系列用**单变量扫描**验证每一列各自的贡献，不靠"三档连跑"归因。
 TIER_SPEC: dict[str, dict[str, Any]] = {
-    PerfTier.FULL.value:     {"llm_prior": "call",  "candidate": 50, "lambda": 0.7, "label": "效果优先"},
-    PerfTier.BALANCED.value: {"llm_prior": "cache", "candidate": 30, "lambda": 0.7, "label": "默认均衡"},
-    # ★ D-067：fast 档原来是 "lambda": 1.0（纯静态），等于**档位绑架了打分权重**。
-    #   λ 与"速度"毫无关系 —— 它决定 Stage A 用边强度还是语义相关度给源打分；
-    #   fast 档的意义只是跳过 LLM 先验（省网络），不该顺手把 λ 钉死。
-    #   实测后果：--tier fast 下 λ 恒为 1.0 → 语义扩展补进的候选（strength=0）
-    #   永远排在图邻域之后 → D-052 的 sem5 增益完全消失（g4 ≡ g4_sem5）。
-    #   改为 None = 不覆盖，回落到 config 的 quota_lambda（可用 force_lambda 再覆盖）。
+    # ★ D-081：λ 与性能档位**无关** —— 它决定 Stage A 用边强度还是语义相关度给源打分。
+    #   全线改为 None（不覆盖，回落 config 的 `quota_lambda`）。
+    #   D-067 只修了 fast 档，**漏了 full / balanced**，导致 C 组（full 档在线 LLM 先验）
+    #   被强行按 λ=0.7 选源 → 语义扩展补进的候选（strength=0）被压制
+    #   → 结果退回 D-068 的 g4 基线（实测 recall 0.2142 / src_hit 0.2744，
+    #   与 λ=0.7 的 g4 的 0.2206 / 0.2744 逐位同源）。
+    #   教训：**同类缺陷必须一次查全**，只修一处等于没修。
+    PerfTier.FULL.value:     {"llm_prior": "call",  "candidate": 50, "lambda": None, "label": "效果优先"},
+    PerfTier.BALANCED.value: {"llm_prior": "cache", "candidate": 30, "lambda": None, "label": "默认均衡"},
     PerfTier.FAST.value:     {"llm_prior": "off",   "candidate": 20, "lambda": None, "label": "速度优先"},
 }
 
