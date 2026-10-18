@@ -19,7 +19,7 @@ import inspect
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from .attention import MemoryCandidate, MultiHeadAttentionMemoryScorer
+from .attention import ALL_DIMS, MemoryCandidate, MultiHeadAttentionMemoryScorer
 from .condition import ConditionKey
 from .retriever import BaseRetriever
 from .selector import ActionSelector
@@ -203,9 +203,16 @@ class MemoryCoordinator:
                 sc["src_score"] = res.src_scores.get(owner, 0.0)
                 res.scored.append({"memory": c, "score": sc, "via_source": owner})
         else:
+            # D-082 修复：coordinator 用 HybridWeightCalculator 权重（weights）重组合成 final，
+            # 但原先**未对 weights 按 enabled_dims 掩码**，导致 scorer 内部已置 0 的禁用维
+            # 在此被完整权重 × 原始子分重新计入 → 禁用任意维度完全无效（与基线逐位相同）。
+            # 修复：重组时只用 enabled_dims 内的维，并对存活维权重重新归一化（与 scorer 内部一致）。
+            dims = set(enabled_dims) if enabled_dims else set(ALL_DIMS)
+            eff_w = {d: float(weights.get(d, 0.0)) for d in dims}
+            wsum = sum(eff_w.values()) or 1.0
             for c in candidates:
                 sc = self.scorer.score(query_emb, c, now, task_tag, enabled_dims=enabled_dims)
-                total = sum(weights[d] * sc[d] for d in weights) / (sum(weights.values()) or 1.0)
+                total = sum(eff_w[d] * sc[d] for d in eff_w) / wsum
                 owner = getattr(c, "owner_node", "main") or "main"
                 b = bonus.get(owner, 0.0)
                 if b:
