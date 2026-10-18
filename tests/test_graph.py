@@ -307,6 +307,33 @@ def test_budget_tiers_and_cache():
     # `--tier fast` 实验的 quota_lambda 配置全部失效。None = 不覆盖，回落 config。
     assert b.spec["candidate"] == 20 and b.spec["lambda"] is None
 
+    key = PriorCache.norm_key("  记忆 调度  ", "u|s|b")
+    assert key == PriorCache.norm_key("记忆 调度", "u|s|b"), "归一化后应同 key（空格/大小写）"
+    b.cache.put(key, dict(PRIOR))
+    assert b.cache.get(key) == PRIOR
+    # 用另一个 full 档控制器验证 cache_hit 门控（balanced 已被 set_tier 成 fast）
+    b_cache = BudgetController(cfg=BudgetConfig(), tier="full")
+    b_cache.cache.put(key, dict(PRIOR))
+    need, cached, reason = b_cache.should_call_llm_prior(50, key)
+    assert (need, reason) == (False, "cache_hit") and cached == PRIOR
+
+    b2 = BudgetController(cfg=BudgetConfig(), tier="full")
+    need2, cached2, r2 = b2.should_call_llm_prior(50, "nope")
+    assert need2 is True and cached2 is None and r2 == "call"
+    b2.note_prior("nope", dict(PRIOR), called=True)
+
+
+    assert b2.llm_calls == 1
+    need3, _, r3 = b2.should_call_llm_prior(50, "other")
+    assert (need3, r3) == (False, "budget"), "调用预算用尽后不得再调"
+
+    # 门控 few_cand
+    b3 = BudgetController(cfg=BudgetConfig(), tier="full")
+    assert b3.should_call_llm_prior(3, "k")[2] == "few_cand"
+    # 门控 tier_off
+    b4 = BudgetController(cfg=BudgetConfig(), tier="fast")
+    assert b4.should_call_llm_prior(50, "k")[2] == "tier_off"
+
 
 def test_no_tier_hijacks_lambda():
     """D-081：**任何**性能档位都不得覆盖 lambda。
@@ -322,31 +349,6 @@ def test_no_tier_hijacks_lambda():
         assert spec["lambda"] is None, f"{tier} 档仍在覆盖 lambda={spec['lambda']}"
     # 档位之间只应影响 LLM 先验策略与候选数，不应影响打分权重
     assert {s["llm_prior"] for s in TIER_SPEC.values()} == {"call", "cache", "off"}
-
-    key = PriorCache.norm_key("  记忆 调度  ", "u|s|b")
-    assert key == PriorCache.norm_key("记忆 调度", "u|s|b"), "归一化后应同 key（空格/大小写）"
-    b.cache.put(key, dict(PRIOR))
-    assert b.cache.get(key) == PRIOR
-    # 用另一个 full 档控制器验证 cache_hit 门控（balanced 已被 set_tier 成 fast）
-    b_cache = BudgetController(cfg=BudgetConfig(), tier="full")
-    b_cache.cache.put(key, dict(PRIOR))
-    need, cached, reason = b_cache.should_call_llm_prior(50, key)
-    assert (need, reason) == (False, "cache_hit") and cached == PRIOR
-
-    b2 = BudgetController(cfg=BudgetConfig(), tier="full")
-    need2, cached2, r2 = b2.should_call_llm_prior(50, "nope")
-    assert need2 is True and cached2 is None and r2 == "call"
-    b2.note_prior("nope", dict(PRIOR), called=True)
-    assert b2.llm_calls == 1
-    need3, _, r3 = b2.should_call_llm_prior(50, "other")
-    assert (need3, r3) == (False, "budget"), "调用预算用尽后不得再调"
-
-    # 门控 few_cand
-    b3 = BudgetController(cfg=BudgetConfig(), tier="full")
-    assert b3.should_call_llm_prior(3, "k")[2] == "few_cand"
-    # 门控 tier_off
-    b4 = BudgetController(cfg=BudgetConfig(), tier="fast")
-    assert b4.should_call_llm_prior(50, "k")[2] == "tier_off"
 
 
 def test_budget_adaptive_off_by_default():
