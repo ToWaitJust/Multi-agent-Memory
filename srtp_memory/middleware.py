@@ -85,6 +85,11 @@ class MemorySchedulingMiddleware:
                 mlp_seed=self.config.mlp_seed,      # D-078：种子敏感性检查入口
                 llm_prior_fn=llm_prior_fn,
             )
+            # D-080：加载离线蒸馏好的 MLP 权重（可学习权重真正生效的地方）
+            ckpt = (getattr(self.config, "mlp_ckpt", "") or "").strip()
+            if ckpt:
+                meta = self.weights.load_ckpt(ckpt)
+                self._mlp_ckpt_meta = {"path": ckpt, **meta}
         else:
             self.weights = get_plugin(self.config.weight_impl)
 

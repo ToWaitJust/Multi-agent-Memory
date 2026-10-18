@@ -154,6 +154,13 @@ class SchedulingConfig(BaseModel):
     #: 这个入口是为了做**种子敏感性检查**：结论若只在某个种子下成立，
     #: 说明它依赖初始化噪声而非机制本身，**不能写进论文**。
     mlp_seed: int = 42
+    #: D-080：**已蒸馏 MLP 权重的加载路径**（空 = 不加载，用随机初始化）。
+    #: 这是让课题第二个创新点「LLMs 可学习权重」真正生效的开关 ——
+    #: 之前 fast 档（跳过 LLM 先验，省 ~1.5s/次）用的永远是随机 MLP，
+    #: β=0.4 的权重项等于噪声，"可学习"三个字没有落地。
+    #: 典型用法：离线 `python -m analysis.pretrain_mlp` 蒸馏 → 存 ckpt → 这里指定路径，
+    #: 线上即可**零 LLM 成本**逼近先验质量。
+    mlp_ckpt: str = ""
 
     # ---- 图结构（优化方案；graph.enabled=False 时行为与改造前一致）----
     graph: GraphConfig = Field(default_factory=GraphConfig)

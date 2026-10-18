@@ -64,6 +64,7 @@ class _ConditionedMLP:
         self.conditioning_dims = set(conditioning_dims)
         self.global_dims = [d for d in ["time", "frequency"] if d not in self.conditioning_dims]
         self.query_dim = query_dim
+        self.condition_dim = int(condition_dim)   # D-080：ckpt 结构校验需要
         # 四维固定顺序 [time, semantic, frequency, task]
         self._global_idx = [0, 2]
         self._cond_idx = [1, 3]
@@ -87,6 +88,60 @@ class _ConditionedMLP:
         out[:, self._global_idx] = self._net_global(xq)
         out[:, self._cond_idx] = self._net_cond(x)
         return out
+
+    # ---- D-080：权重存取（让"可学习权重"真正可部署）----
+    #   问题：`pretrain_distill()` 训完之后权重只活在内存里，推理侧无法复用
+    #   → 于是 fast 档（跳过 LLM 先验）用的永远是**随机初始化**的 MLP，
+    #   课题的第二个创新点（LLMs 可学习权重）因此没有端到端证据。
+    def save_ckpt(self, path: str) -> str:
+        """保存 MLP 权重（含 seed 与结构信息，便于跨进程/跨机器复现）。
+
+        `_ConditionedMLP` 是**自定义类**（不是 nn.Module），没有 `.state_dict()`；
+        它内部是两个 nn.Sequential 分支，故手工拼/拆 `global.*` / `cond.*` 两组参数。
+        """
+        sd = {}
+        for k, v in self._net_global.state_dict().items():
+            sd[f"global.{k}"] = v.detach().cpu()
+        for k, v in self._net_cond.state_dict().items():
+            sd[f"cond.{k}"] = v.detach().cpu()
+        torch.save({
+            "state_dict": sd,
+            "query_dim": self.query_dim,
+            "condition_dim": self.condition_dim,
+            # ⚠️ conditioning_dims 内部是 set，转成排序后的 tuple 才能稳定比较
+            #    （D-080：set 的迭代顺序受 PYTHONHASHSEED 影响，不能直接序列化）
+            "conditioning_dims": tuple(sorted(self.conditioning_dims)),
+            "seed": self.seed,
+        }, path)
+        return path
+
+    def load_ckpt(self, path: str, strict: bool = True) -> dict:
+        """加载 MLP 权重。返回元信息供审计（seed / 结构是否匹配）。"""
+        blob = torch.load(path, map_location="cpu", weights_only=False)
+        sd = blob["state_dict"]
+        if strict:
+            # 用 sorted() 后的 tuple 比较，避免 set 顺序导致的假不匹配
+            if (blob.get("query_dim") != self.query_dim
+                    or blob.get("condition_dim") != self.condition_dim
+                    or tuple(sorted(blob.get("conditioning_dims", ()))) != tuple(sorted(self.conditioning_dims))):
+                raise ValueError(
+                    f"checkpoint 结构不匹配：ckpt(query_dim={blob.get('query_dim')}, "
+                    f"cond_dim={blob.get('condition_dim')}, dims={blob.get('conditioning_dims')}) "
+                    f"vs 当前(query_dim={self.query_dim}, cond_dim={self.condition_dim}, "
+                    f"dims={tuple(sorted(self.conditioning_dims))})")
+        g = {k[len("global."):]: v for k, v in sd.items() if k.startswith("global.")}
+        c = {k[len("cond."):]: v for k, v in sd.items() if k.startswith("cond.")}
+        if not g or not c:
+            raise ValueError(f"checkpoint 缺少 global./cond. 参数组：{sorted(sd)[:6]}…")
+        self._net_global.load_state_dict(g)
+        self._net_cond.load_state_dict(c)
+        self._net_global.eval(); self._net_cond.eval()
+        # 优化器状态作废（参数已变，继续用旧动量会污染后续 step）
+        self._opt = None
+        return {"seed": blob.get("seed"), "query_dim": blob.get("query_dim"),
+                "condition_dim": blob.get("condition_dim"),
+                "conditioning_dims": blob.get("conditioning_dims"),
+                "n_params": len(g) + len(c)}
 
     def _all_params(self):
         return list(self._net_global.parameters()) + list(self._net_cond.parameters())
@@ -256,6 +311,13 @@ class HybridWeightCalculator:
     def _learnable_forward(self, query_emb: np.ndarray, condition: ConditionKey) -> dict[str, float]:
         c_emb = self.condition_store.embed(condition)
         return self.mlp.forward(query_emb, c_emb)
+
+    # ---- D-080：把"训练好的权重"接到推理侧 ----
+    def save_ckpt(self, path: str) -> str:
+        return self.mlp.save_ckpt(path)
+
+    def load_ckpt(self, path: str, strict: bool = True) -> dict:
+        return self.mlp.load_ckpt(path, strict=strict)
 
     def pretrain_distill(self, prior_dataset: list, batch_size: int = 16,
                           epochs: int = 20, lr: float = 1e-3,
