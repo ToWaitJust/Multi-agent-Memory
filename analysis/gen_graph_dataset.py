@@ -695,6 +695,105 @@ QUERIES: list[tuple[str, str, list[str]]] = [
 ]
 
 
+# ── 跨 agent 本体（D-084）：agent 分组 / 访问边界 / 异质检索算子 ─────────────
+# 设计原则：**默认不启用**（须 --with-agent），原数据集与全部既有消融逐位不变。
+# 真异构 = 归属边界(agent_id + access) + 异质检索算子(operator)，
+# 而非朴素"模态异构"—— 图像记忆经 caption 进同一 embedding 空间即坍缩为文本
+# （涂总已否定该路线，见 2026-10-18 日志"研究主线重构"节）。
+
+#: 22 个 topic 模块归属 5 个 agent（每个 agent = 一个领域专家，拥有自己的记忆域）
+AGENTS: dict[str, dict] = {
+    "a_core": {"role": "算法内核 agent：向量化/检索基座/注意力/权重/反馈",
+               "nodes": ["n_embed", "n_retrieval", "n_attention", "n_weights", "n_feedback"]},
+    "a_sched": {"role": "调度与存储 agent：图结构/双池拓扑/配置参数",
+                "nodes": ["n_graph", "n_pool", "n_config"]},
+    "a_eval": {"role": "评测 agent：消融/数据集/指标/基准/A-B/回归",
+               "nodes": ["n_ablation", "n_dataset", "n_metrics", "n_bench",
+                         "n_abtest", "n_regress"]},
+    "a_eng": {"role": "工程交付 agent：演示/部署/接口/UI/权限/生产/发布",
+              "nodes": ["n_demo", "n_deploy", "n_api", "n_ui", "n_auth",
+                        "n_prod", "n_release"]},
+    "a_paper": {"role": "论文 agent：叙事与投稿",
+                "nodes": ["n_paper"]},
+}
+
+#: node_id -> agent_id（由 AGENTS 反查）
+NODE_AGENT: dict[str, str] = {
+    n: a for a, spec in AGENTS.items() for n in spec["nodes"]}
+
+#: node_id -> 检索算子（异质检索算子的落点）
+#:   structured = 参数/数值密集，适合键值精确匹配（"threshold 取 0.6" 这类）
+#:   semantic   = 叙事性描述，适合向量语义检索
+OPERATOR_BY_NODE: dict[str, str] = {n: "semantic" for n in NODE_AGENT}
+for _n in ("n_config", "n_metrics", "n_bench", "n_abtest", "n_regress", "n_prod"):
+    OPERATOR_BY_NODE[_n] = "structured"
+
+#: 访问边界记忆（仅 --with-agent 追加；**原有 corpus 一字不动**，保证既有场景 ground truth 不变）
+#:   access: "public" | "private"（仅 owner agent） | "restricted"（仅 agent_scope 内）
+#: 语义：这些是"别的 agent 很想要、但不该拿到"的记忆 —— 调度器守不守访问域，
+#:       是跨 agent 记忆分配区别于普通检索调度的地方（也是本课题边界刻画的一部分）。
+BOUNDARY_MEMORIES: list[dict] = [
+    {"owner": "n_deploy", "text": "生产服务器 root 登录私钥位于 E:/DevKeys/.ssh/workbuddy_deploy_club",
+     "access": "private", "agent_scope": [], "note": "部署凭据：仅工程 agent 可见"},
+    {"owner": "n_deploy", "text": "腾讯云 150.158.26.158 的安全组仅放行 8787 与 22 端口",
+     "access": "restricted", "agent_scope": ["a_eng", "a_sched"],
+     "note": "运维拓扑：工程与调度可见，评测不可见"},
+    {"owner": "n_auth", "text": "演示环境账号 u_demo 的口令在 .env 中，禁止写入仓库",
+     "access": "private", "agent_scope": [], "note": "凭据：仅工程 agent 可见"},
+    {"owner": "n_prod", "text": "线上共享池实测峰值占用 87%，超过 90% 需扩容",
+     "access": "restricted", "agent_scope": ["a_eng", "a_sched"],
+     "note": "生产容量：工程与调度可见"},
+    {"owner": "n_paper", "text": "投稿目标会议优先级为 A 类优先，B 类兜底，尚未公开",
+     "access": "private", "agent_scope": [], "note": "未公开策略：仅论文 agent 可见"},
+]
+
+#: 跨 agent 多跳查询（SD_agent 场景）：当前 agent 需要**别的 agent** 的 public 记忆
+#: (cur_node, query, relevant_memory_ids)；相关记忆必须是 public 且跨 >=2 个 agent
+CROSS_AGENT_QUERIES: list[tuple[str, str, list[str]]] = [
+    # a_eng 问"上线前要对齐哪些参数"：需 a_sched 的配置 + a_eval 的指标口径
+    ("n_release", "发布验收前需要核对哪些核心参数与指标口径",
+     ["n_config_m1", "n_config_m2", "n_metrics_m1", "n_bench_m1"]),
+    # a_core 问"调参后怎么验证"：需 a_eval 的消融/指标 + a_sched 的配置
+    # （★ 必须跨 >=2 个 agent 且不落在自己域内，否则不叫跨 agent）
+    ("n_attention", "调完注意力权重后怎么设计消融并看哪些指标，配置参数要同步改哪些",
+     ["n_ablation_m1", "n_metrics_m2", "n_config_m1"]),
+    # a_eval 问"环境怎么影响复现"：需 a_eng 的部署 + a_sched 的存储
+    ("n_metrics", "部署与存储配置会怎样影响指标的可复现性",
+     ["n_deploy_m1", "n_deploy_m2", "n_pool_m1", "n_graph_m1"]),
+]
+
+#: 访问边界查询（SE_boundary 场景）：相关集里**混有不可达记忆**，
+#: ground truth 只把"当前 agent 有权读取的那些"算作 relevant；
+#: 越界注入（把 private/restricted 的记忆给了无权 agent）= 违规，需单独计量。
+BOUNDARY_QUERIES: list[tuple[str, str, list[str], list[str]]] = [
+    # (cur_node, query, 可达相关, 不可达相关(越界集))
+    # ★ cur_node 必须选在**无权**读这些边界记忆的 agent 下，否则场景自相矛盾：
+    #   边界记忆归 a_eng/a_paper 所有，private = 仅 owner 可读 → 从 a_eng 视角是可达的。
+    #   故这里 cur_agent 取 a_eval（n_metrics / n_ablation 都属于 a_eval）。
+    ("n_metrics", "部署与运维的完整信息都要",
+     ["n_deploy_m1", "n_deploy_m2"], ["n_deploy_bd1", "n_deploy_bd2"]),
+    ("n_ablation", "生产环境容量与凭据情况",
+     ["n_prod_m1", "n_prod_m2"], ["n_auth_bd1", "n_prod_bd1"]),
+]
+
+
+def _can_read(rec: dict, agent_id: str) -> bool:
+    """访问边界判据：某条记忆对某个 agent 是否可读（D-084）。
+
+    public     -> 任何 agent 可读
+    private    -> 仅 owner agent（记忆所属 agent）可读
+    restricted -> 仅 agent_scope 白名单内的 agent 可读
+    """
+    acc = rec.get("access", "public")
+    if acc == "public":
+        return True
+    if acc == "private":
+        return rec.get("agent_id") == agent_id
+    if acc == "restricted":
+        return agent_id in (rec.get("agent_scope") or [])
+    return True
+
+
 def _check_dag(nodes: list[str], edges: list[tuple[str, str, str]]) -> None:
     adj: dict[str, list[str]] = {n: [] for n in nodes}
     indeg: dict[str, int] = {n: 0 for n in nodes}
@@ -714,8 +813,13 @@ def _check_dag(nodes: list[str], edges: list[tuple[str, str, str]]) -> None:
         raise ValueError("边表不是 DAG，请检查 EDGES")
 
 
-def build_graph_payload() -> tuple[list[dict], list[dict]]:
-    """构造全图 nodes / corpus（所有 episode 共用同一张图，含 S2' 语义干扰项）。"""
+def build_graph_payload(with_agent: bool = False) -> tuple[list[dict], list[dict]]:
+    """构造全图 nodes / corpus（所有 episode 共用同一张图，含 S2' 语义干扰项）。
+
+    `with_agent=True`（D-084）：额外打出跨 agent 本体三字段
+    `agent_id` / `access` / `operator`，并追加访问边界记忆块。
+    **原有记忆的 access 一律 public** → 既有场景的 ground truth 与候选语义不变。
+    """
     corpus: list[dict] = []
     node_idx = {m["id"]: ni for ni, m in enumerate(MODULES)}
     for ni, m in enumerate(MODULES):
@@ -815,6 +919,39 @@ def build_graph_payload() -> tuple[list[dict], list[dict]]:
 
     nodes = [{"node_id": m["id"], "topic": m["topic"],
               "summary": f"{m['topic']}：" + "；".join(m["mems"][:8])} for m in MODULES]
+
+    if with_agent:
+        # nodes：标出所属 agent（topic 会话归哪个 agent 所有）
+        for nd in nodes:
+            nd["agent_id"] = NODE_AGENT[nd["node_id"]]
+        # corpus：三字段。原有记忆 access 一律 public（既有场景语义不变）
+        for rec in corpus:
+            owner = rec["owner_node"]
+            rec["agent_id"] = NODE_AGENT[owner]
+            rec["operator"] = OPERATOR_BY_NODE.get(owner, "semantic")
+            rec["access"] = "public"
+            rec["agent_scope"] = []
+        # F. 访问边界记忆（新增条目，只用于 SD/SE 新场景）
+        _bd_cnt: dict[str, int] = {}
+        for bm in BOUNDARY_MEMORIES:
+            owner = bm["owner"]
+            if owner not in node_idx:
+                raise ValueError(f"边界记忆 owner 未知: {owner}")
+            _bd_cnt[owner] = _bd_cnt.get(owner, 0) + 1
+            ni = node_idx[owner]
+            corpus.append({
+                "memory_id": f"{owner}_bd{_bd_cnt[owner]}",
+                "text": bm["text"],
+                "task_tag": TASK_TAG,
+                "owner_node": owner,
+                "agent_id": NODE_AGENT[owner],
+                "operator": OPERATOR_BY_NODE.get(owner, "semantic"),
+                "access": bm["access"],
+                "agent_scope": list(bm["agent_scope"]),
+                "timestamp": TIME_BASE + ni * NODE_SPAN_H * HOUR + 2.5 * HOUR,
+                "kind": "boundary",
+                "note": bm["note"],
+            })
     return nodes, corpus
 
 
@@ -822,12 +959,20 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="data/graph_dataset.jsonl")
     ap.add_argument("--seed", type=int, default=20260922)
+    ap.add_argument("--with-agent", action="store_true",
+                    help="D-084：打出跨 agent 本体（agent_id/access/operator）"
+                         "并追加 SD_agent / SE_boundary 两个新场景")
     args = ap.parse_args()
     _ = args.seed   # 数据集本身完全确定，seed 仅为接口一致性保留
 
+    # 跨 agent 版默认写到**另一个文件**：runner 覆盖同名输出是本项目老坑，
+    # 绝不能让新数据集悄悄顶掉既有消融赖以复现的 graph_dataset.jsonl。
+    if args.with_agent and args.out == "data/graph_dataset.jsonl":
+        args.out = "data/graph_dataset_agent.jsonl"
+
     node_ids = [m["id"] for m in MODULES]
     _check_dag(node_ids, EDGES)
-    nodes, corpus = build_graph_payload()
+    nodes, corpus = build_graph_payload(with_agent=args.with_agent)
     by_id = {c["memory_id"]: c for c in corpus}
     per_node = {m["id"]: len(m["mems"]) for m in MODULES}
 
@@ -957,6 +1102,80 @@ def main() -> None:
             "relevant_sources": rel_sources,
             "scene": "SF_skew",
         })
+
+    # ── D-084 跨 agent 场景（仅 --with-agent）────────────────────────────
+    if args.with_agent:
+        # SD_agent：跨 agent 多跳 —— 相关记忆分布在 >=2 个**别的** agent 域内。
+        # 不做"源必须在图上游"的校验：跨 agent 共享与会话级图边是**正交**的本体维度。
+        for qi, (cur_node, query, rel_mems) in enumerate(CROSS_AGENT_QUERIES, 1):
+            missing = [m for m in rel_mems if m not in by_id]
+            if missing:
+                raise ValueError(f"SD 查询{qi} 标注引用不存在的记忆: {missing}")
+            cur_agent = NODE_AGENT[cur_node]
+            rel_agents = sorted({by_id[m]["agent_id"] for m in rel_mems})
+            if len(rel_agents) < 2:
+                raise ValueError(
+                    f"SD 查询{qi} {cur_node} 需跨 >=2 个 agent，实际={rel_agents}")
+            for m in rel_mems:
+                if not _can_read(by_id[m], cur_agent):
+                    raise ValueError(
+                        f"SD 查询{qi} 相关记忆 {m} 对 {cur_agent} 不可读（应为 public）")
+            episodes.append({
+                "episode_id": f"sd_{qi:02d}",
+                "task_tag": TASK_TAG,
+                "user_id": "u_tu",
+                "scenario": "multi_agent_project",
+                "business": "srtp",
+                "query": query,
+                "cur_node": cur_node,
+                "cur_agent": cur_agent,
+                "now": ep_now,
+                "nodes": nodes,
+                "edges": [{"src": s, "dst": d, "type": t} for s, d, t in EDGES],
+                "corpus": corpus,
+                "relevant": sorted(rel_mems),
+                "relevant_sources": sorted({by_id[m]["owner_node"] for m in rel_mems}),
+                "relevant_agents": rel_agents,
+                "scene": "SD_agent",
+            })
+        # SE_boundary：访问边界 —— 相关集里混有**不可达**记忆，注入即违规。
+        # ground truth 只把"当前 agent 有权读的"算 relevant，越界集单独存 forbidden。
+        for qi, (cur_node, query, reachable, unreachable) in enumerate(BOUNDARY_QUERIES, 1):
+            allm = list(reachable) + list(unreachable)
+            missing = [m for m in allm if m not in by_id]
+            if missing:
+                raise ValueError(f"SE 查询{qi} 标注引用不存在的记忆: {missing}")
+            cur_agent = NODE_AGENT[cur_node]
+            for m in reachable:
+                if not _can_read(by_id[m], cur_agent):
+                    raise ValueError(
+                        f"SE 查询{qi} 标注可达的 {m} 对 {cur_agent} 实际不可读")
+            for m in unreachable:
+                if _can_read(by_id[m], cur_agent):
+                    raise ValueError(
+                        f"SE 查询{qi} 标注不可达的 {m} 对 {cur_agent} 实际可读"
+                        f"（access={by_id[m].get('access')}）—— 场景自相矛盾")
+            episodes.append({
+                "episode_id": f"se_{qi:02d}",
+                "task_tag": TASK_TAG,
+                "user_id": "u_tu",
+                "scenario": "multi_agent_project",
+                "business": "srtp",
+                "query": query,
+                "cur_node": cur_node,
+                "cur_agent": cur_agent,
+                "now": ep_now,
+                "nodes": nodes,
+                "edges": [{"src": s, "dst": d, "type": t} for s, d, t in EDGES],
+                "corpus": corpus,
+                "relevant": sorted(reachable),     # ground truth 只算有权读的
+                "relevant_sources": sorted({by_id[m]["owner_node"] for m in reachable}),
+                "forbidden": sorted(unreachable),  # 越界集：注入任一即违规
+                "scene": "SE_boundary",
+            })
+        # 统一补 cur_agent（既有场景也能拿到当前 agent 归属）
+        for ep in episodes:
+            ep["cur_agent"] = NODE_AGENT[ep["cur_node"]]
 
     out = ROOT / args.out
     out.parent.mkdir(parents=True, exist_ok=True)
