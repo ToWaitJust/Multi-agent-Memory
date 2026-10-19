@@ -1,0 +1,27 @@
+# graph_g4_e0.yaml —— D-084 对照组 E0：G4 原配置 @ agent 数据集
+# 用途：归因基线。与 E1（λ=0）对比分离 λ 的贡献；与其余变体逐变量对比。
+# 与 graph_g4.yaml 的唯一差异：enforce_access_boundary: true（对所有 D-084 组统一开启）。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+enforce_access_boundary: true
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.7
+  quota_tau: 0.5
+  min_quota: 1
+budget:
+  default_tier: fast
+  adaptive: false
+graph_provenance: "D-084 E0 baseline: G4 原配置(λ0.7+topk3+sem0+strength+topic) @ agent dataset"

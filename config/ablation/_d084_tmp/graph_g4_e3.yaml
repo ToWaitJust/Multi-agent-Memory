@@ -1,0 +1,30 @@
+# graph_g4_e3.yaml —— D-084 对照组 E3：E2 + soft_bias（仍 topic 级相关度）
+# 用途：与 E2（strength）对比分离"配额模式"的贡献；
+#      与 E4（=E3+source_relevance:memory）对比分离"记忆级表征"的贡献。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+enforce_access_boundary: true
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 5
+  semantic_source_topk: 5
+  semantic_strength_fill: relevance
+  quota_mode: soft_bias
+  quota_mu: 0.2
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  min_quota: 1
+budget:
+  default_tier: fast
+  adaptive: false
+graph_provenance: "D-084 E3: E2+soft_bias (topic 级相关度)，用于分离 memory-relevance 变量"
