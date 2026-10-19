@@ -34,3 +34,6 @@ __pycache__/
 
 # 测试缓存
 .pytest_cache/
+
+# 临时抓取缓存（如第三方源码快照）
+.scratch/
