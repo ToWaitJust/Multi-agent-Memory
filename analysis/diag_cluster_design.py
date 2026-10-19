@@ -131,7 +131,9 @@ def by_id_cache(ep: dict) -> dict:
 
 
 def _key_of(meta: dict, scheme: str) -> str:
-    if scheme == "owner_node":
+    # graph 方案同样按 owner_node 分组，再在激活阶段把组过滤为「入边邻居」，
+    # 以此正确模拟现有默认选源（沿入边、depth=1）。
+    if scheme in ("owner_node", "graph"):
         return f"on:{meta.get('owner_node')}"
     if scheme == "agent_id":
         return f"ag:{meta.get('agent_id')}"
@@ -214,7 +216,10 @@ def main() -> int:
     if not cfg_path.exists():
         raise SystemExit(f"配置不存在: {cfg_path}")
 
-    cache_file = ROOT / "data" / "runs" / "d092_full_sims.json"
+    # 缓存 key 必须包含样本数：否则小样本冒烟写下的缓存会被后续"全量"跑复用，
+    # 得到看似全量、实为 n=12 的假结果（缓存污染坑）。
+    suffix = "n%d" % args.n if args.n else "all"
+    cache_file = ROOT / "data" / "runs" / f"d092_full_sims_{suffix}.json"
     if cache_file.exists():
         print(f"[cache] 复用全池相似度: {cache_file}")
         all_data = json.loads(cache_file.read_text(encoding="utf-8"))
