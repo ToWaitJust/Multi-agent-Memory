@@ -126,3 +126,14 @@
 - **固化**：`v2/scripts/install_deps.sh`（阿里源一条命令装齐+验证）。**镜像源备忘更新为阿里云** `https://mirrors.aliyun.com/pypi/simple/`（淘宝 PyPI 源已停用）。
 - 无害警告：jieba SyntaxWarning（转义序列）、dashscope Assistants API DeprecationWarning（我们只用 text-embedding-v4，不碰 Assistants/Responses）。
 - **环境完全就绪 → 起手 M1**。E 盘若还有别的要移，涂总随时插话。
+
+### M1-T1.1 完成（2026-10-24）
+
+- 搭好 `v2/src` 骨架：`scheduler/{config,models}`、`infra/{rng,embedding,vector_index}`、`harness/__init__`。
+- `config.py`：α=0.6/β=0.4 锁死、condition 32、λ=0 起点、μ=2.0、`TIER_SPEC`(fast.lambda=None)、`REL_VAR_THRESHOLD=5e-4`、seed=42/三跑、feedback ±1——硬约束全继承。
+- `models.py`：MemoryItem/QueryContext/ScheduleDecision(diagnostics 强制)/GraphNode/Edge；源粒度统一 = agent 稳定 + 查询选子集。
+- `infra/rng.py`：fork_rng save/restore torch+numpy+random；`infra/embedding.py`：DashScope v4 + 落盘缓存(hash key)；`vector_index.py`：faiss + 精确余弦。
+- **T1.1 自测通过**（`v2/scripts/test_t1_1.py`）：fork_rng 逐位一致 + 外部 RNG 隔离；embedding 缓存命中 + 逐位一致。
+- 踩坑修正：test 路径 parents[2]→parents[1]；外部 RNG 验证基准写错（应比重建的第 2 个 rand）——fork_rng 实现本身正确。
+- `v2/.gitignore`：忽略 `__pycache__/.cache/*.pyc/*.npy`。
+- **下一步**：T1.3 shared_pool（1 实体池 + N 视图 owner_agent 倒排）→ T1.2 AgentScope 接管适配器。

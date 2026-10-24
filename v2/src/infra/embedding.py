@@ -1,0 +1,69 @@
+"""DashScope text-embedding-v4 封装 + 落盘缓存（可复现）。
+
+缓存 key = sha1(model + text)；命中读 .npy，miss 调 API 后落盘。
+真实 embedding，非占位向量。DASHSCOPE_API_KEY 从环境变量/.env 读取。
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+from typing import List
+
+import numpy as np
+
+DEFAULT_MODEL = "text-embedding-v4"
+DEFAULT_DIM = 1024
+
+
+class DashScopeEmbedder:
+    def __init__(self, model: str = DEFAULT_MODEL, dim: int = DEFAULT_DIM,
+                 cache_dir: str = ".cache/embeddings"):
+        self.model = model
+        self.dim = dim
+        self.cache_dir = Path(cache_dir)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._api_key = os.environ.get("DASHSCOPE_API_KEY")
+        self._hits = 0
+        self._misses = 0
+
+    def _cache_path(self, text: str) -> Path:
+        h = hashlib.sha1(f"{self.model}|{text}".encode("utf-8")).hexdigest()
+        return self.cache_dir / f"{h}.npy"
+
+    def _call_api(self, texts: List[str]) -> np.ndarray:
+        import dashscope
+        from dashscope import TextEmbedding
+        if self._api_key:
+            dashscope.api_key = self._api_key
+        resp = TextEmbedding.call(model=self.model, input=texts)
+        if resp.status_code != 200:
+            raise RuntimeError(f"DashScope embedding failed: {resp.code} {resp.message}")
+        embs = [e["embedding"] for e in resp.output["embeddings"]]
+        return np.asarray(embs, dtype=np.float32)
+
+    def embed(self, texts: List[str]) -> np.ndarray:
+        texts = list(texts)
+        out = np.zeros((len(texts), self.dim), dtype=np.float32)
+        miss_idx, miss_texts = [], []
+        for i, t in enumerate(texts):
+            p = self._cache_path(t)
+            if p.exists():
+                out[i] = np.load(p)
+                self._hits += 1
+            else:
+                miss_idx.append(i)
+                miss_texts.append(t)
+        if miss_texts:
+            arr = self._call_api(miss_texts)
+            for j, i in enumerate(miss_idx):
+                out[i] = arr[j]
+                np.save(self._cache_path(miss_texts[j]), arr[j])
+                self._misses += 1
+        return out
+
+    def embed_one(self, text: str) -> np.ndarray:
+        return self.embed([text])[0]
+
+    def stats(self) -> dict:
+        return {"hits": self._hits, "misses": self._misses}
