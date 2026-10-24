@@ -90,3 +90,14 @@
 - **内容**：总体架构（共享池 + 调度器接管 AgentScope 记忆后端插槽）/ v2/src 包结构 / 核心数据结构 / 四阶段接口+伪代码（选源/打分/配额/驱逐）/ AgentScope 接管适配器 / 复刻映射表(archive→v2/src) / Benchmark Harness(真实壳+合成评测层) / 8 类基线 / 复现审计纪律 / M1–M2 详细任务分解(含验收门禁) / 风险回退。
 - **关键落档**：框架可改=「记忆后端插槽」统一替换(公平对照)；复刻纪律=从 archive 复刻已验证机制不重写；λ=0 起点、α=0.6/β=0.4 锁死、condition 32 维、fast.lambda=None 不绑架、种子 fork_rng、退化阈值暴露等硬约束全部继承。
 - **下一步**：按 §9 起手 M1（infra+骨架→AgentScope 接管→共享池），每完成一个 T 更新 HANDOFF 并本地 commit；M2 门禁=复现旧工作点+种子三跑一致。
+
+---
+
+## 环境探测（M1 前，2026-10-24）
+
+- srtp-memory env 实测：**numpy/torch/faiss/dashscope OK**；**agentscope MISSING**；scipy/sklearn/jieba/reme 亦 MISSING。.env 有 DASHSCOPE_API_KEY + DEEPSEEK_API_KEY。
+- **关键冲突（待涂总拍板）**：02/03 假设 AgentScope 作执行壳，但 agentscope 未装、旧工程本就 headless 跑通（缺它唯一后果=agent 降级 headless）→ 此前实验从没用 AgentScope 跑过。
+  - A. 装 agentscope 作壳（忠于设计，但引入版本/网络/稳定不确定依赖）。
+  - **B.（推荐）headless 自实现轻量多 agent 运行时**（旧工程验证可行；最符合"框架可改不被束缚"；真实锚点核心=OfficeBench 真实任务+可复现 agent 运行时；公平对照靠统一记忆后端插槽，与框架无关）。
+- 次要缺失（scipy/sklearn/jieba）：不阻塞，M3/M5 补装，记可补项。
+- **待拍板**：A vs B。定后更新 03 执行壳章节并起手 M1。OfficeBench 可获取性下一轮探。
