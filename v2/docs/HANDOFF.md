@@ -137,3 +137,10 @@
 - 踩坑修正：test 路径 parents[2]→parents[1]；外部 RNG 验证基准写错（应比重建的第 2 个 rand）——fork_rng 实现本身正确。
 - `v2/.gitignore`：忽略 `__pycache__/.cache/*.pyc/*.npy`。
 - **下一步**：T1.3 shared_pool（1 实体池 + N 视图 owner_agent 倒排）→ T1.2 AgentScope 接管适配器。
+
+### M1-T1.3 完成（2026-10-24）
+
+- `scheduler/shared_pool.py`：SharedMemoryPool（1 实体池 + N 视图 owner_agent 倒排；视图 = 实体池同一对象引用；fetch 跨源去重；重复 mem_id 报错）。
+- 自测通过（`test_t1_3.py`）：倒排正确 + 池视图一致性 + fetch 去重。
+- **M1 进度**：T1.1 ✅ infra、T1.3 ✅ shared_pool；剩 **T1.2**（AgentScope 接管适配器 + OfficeBench Full-Context 跑通）。
+- **T1.2 前置待探**：① AgentScope 2.0.6 的 agent/memory 后端 API；② OfficeBench 可获取性（一直未确认，关系"真实锚点"是否成立）。
