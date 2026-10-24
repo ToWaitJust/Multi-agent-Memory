@@ -109,3 +109,11 @@
 - **三选项**：A 全程（装 agentscope 作主壳，说服力最高但 M1 新增安装/版本/依赖/网络风险）；**B 为主 + 投稿前补 A 对接（推荐）**；纯 B。
 - **推荐 B 为主 + 投稿前补 A**：① 科研硬通货是实验证据非框架（第 2 点自证）② agentscope 没装，主路线背它不划算 ③ 框架背书后补 ROI 更高 ④ 符合"不被束缚"拍板。
 - **待涂总拍板**：A 全程 / B 为主 + 补 A（推荐）/ 纯 B。可选：uv dry-run 评估装 agentscope 依赖成本。次要缺失 scipy/sklearn/jieba M3/M5 补。OfficeBench 可获取性待探。
+
+### 执行壳定 A：agentscope 装好（2026-10-24）
+
+- 清华镜像源 uv 正式装 **agentscope==2.0.6 进 srtp-memory** 成功；验证 **torch 2.14.0+cpu / faiss / dashscope / agentscope 2.0.6 全部 import OK**（未破坏现有包）。
+- 成本结论：默认 PyPI 源超时 = 沙箱网络限制，**换清华镜像即通**；py3.13 兼容 OK。印证"装框架工程成本最低"（涂总判断）。
+- **执行壳定为 A**：AgentScope 作真实壳 + Memory Scheduler 接管记忆（03 §4.2 / §5.1 / agentscope_shell 本就按 A 设计，现环境就绪）。
+- **镜像源备忘**：`--index-url https://pypi.tuna.tsinghua.edu.cn/simple`（uv 装包必带，否则沙箱超时）。
+- 待办：M1 T1.2（AgentScope 接管适配器）可起手；E 盘可复用物迁移待涂总点明具体清单（agentscope/reme 在 E 盘两层扫描无）。
