@@ -117,3 +117,12 @@
 - **执行壳定为 A**：AgentScope 作真实壳 + Memory Scheduler 接管记忆（03 §4.2 / §5.1 / agentscope_shell 本就按 A 设计，现环境就绪）。
 - **镜像源备忘**：`--index-url https://pypi.tuna.tsinghua.edu.cn/simple`（uv 装包必带，否则沙箱超时）。
 - 待办：M1 T1.2（AgentScope 接管适配器）可起手；E 盘可复用物迁移待涂总点明具体清单（agentscope/reme 在 E 盘两层扫描无）。
+
+### SRTP 依赖全齐 + 阿里源固化（2026-10-24）
+
+- 阿里云源可达（561ms check）；agentscope==2.0.6 already satisfied → **E 盘"疑云"解除**（不是被删，是本来没装过，已装好）。
+- 阿里源补装 **jieba 0.42.1 / scipy 1.18.1 / scikit-learn 1.9.1**（+joblib/threadpoolctl/cloudpickle/narwhals）成功，import 全 OK。
+- **SRTP Python 依赖全齐**：numpy / torch 2.14.0+cpu / faiss / dashscope / agentscope 2.0.6 / jieba / scipy / scikit-learn；.env 有 DASHSCOPE_API_KEY + DEEPSEEK_API_KEY。
+- **固化**：`v2/scripts/install_deps.sh`（阿里源一条命令装齐+验证）。**镜像源备忘更新为阿里云** `https://mirrors.aliyun.com/pypi/simple/`（淘宝 PyPI 源已停用）。
+- 无害警告：jieba SyntaxWarning（转义序列）、dashscope Assistants API DeprecationWarning（我们只用 text-embedding-v4，不碰 Assistants/Responses）。
+- **环境完全就绪 → 起手 M1**。E 盘若还有别的要移，涂总随时插话。
