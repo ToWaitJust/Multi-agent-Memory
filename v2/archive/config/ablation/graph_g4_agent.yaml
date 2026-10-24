@@ -1,0 +1,56 @@
+# graph_g4_agent.yaml —— D-084 跨 agent 本体组（G4 + 访问边界 + 异质算子）
+#
+# 与 graph_g4 的差异（**逐项单变量可归因**，供论文写"我们改了什么"）：
+#   ① 数据集换成 data/graph_dataset_agent.jsonl：
+#      22 个 topic 模块归入 5 个领域 agent，每条记忆带 agent_id / access / operator，
+#      并新增 SD_agent（跨 agent 多跳）与 SE_boundary（访问边界）两个场景。
+#   ② enforce_access_boundary: true —— ★ 本组核心开关
+#      调度时在"召回后、打分前"剔除当前 agent 无权读的记忆（private/restricted），
+#      越界记忆不参与排序、不占名额、绝不注入。指标 violations 应恒为 0。
+#   ③ quota_lambda: 0.0 —— D-068 实测 λ 越小越好（λ=0.7 会用 strength 压制语义源）
+#   ④ budget.default_tier: fast —— D-045：跳过 LLM 先验，排除网络抖动对实验的干扰
+#
+# 对照组：graph_g4（无边界、λ=0.7、full 档）。两组跑同一份 agent 数据集即可隔离
+# "启用访问边界"这一个变量；再与 graph_g4 在旧数据集上的结果比，可看数据集切换的影响。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope   # LLM 先验后端（fast 档不调用，仅装配）
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8                              # 与 G4 一致，固定 K 保证归因干净
+threshold: 0.0
+# ★ D-084：跨 agent 访问边界（默认 False；此处显式开启）
+enforce_access_boundary: true
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 5                      # 放宽：跨 agent 场景需容纳多个他域源
+  # ★★ D-084 关键：跨 agent 记忆**不在会话图的入边邻域内**，
+  #    若只沿图边选源（semantic_source_topk=0），他域相关源永远不可达
+  #    （实测 SD/SE 场景 HIT=[]、recall=0）。必须开语义源扩展打开这条通路。
+  semantic_source_topk: 5             # D-068 实测 sem5 最优
+  semantic_strength_fill: relevance   # D-069：无图边时用内容证据填补，避免退化被判 0
+  # D-070：topic 级 emb 是"会话摘要"语义，分辨率不足（实测 sd_03 的 n_deploy 进不了
+  # 语义 top-5）。改用**记忆级**相关度回答"这节点下有没有与 query 相关的记忆"。
+  source_relevance: memory
+  # ★ 配额模式改 soft_bias：source_topk=5 而 K=3 时，硬配额 min_quota=1 至少需要 5 个
+  #   名额却只有 3 个 → 名额分散、相关源反而拿不到配额（实测 sd_01 源全中但 recall=0）。
+  #   soft_bias 不做硬分额，改用 μ·src_score 加性偏置，让最终 kept 由排序决定。
+  quota_mode: soft_bias
+  quota_mu: 0.2
+  quota_lambda: 0.0                   # D-068：λ=0 优于 0.7（不再压制语义源）
+  quota_tau: 0.5
+  min_quota: 1
+budget:
+  default_tier: fast                  # D-045：无网络依赖，实验可复现
+  adaptive: false
+  # ⚠️ 已试并**证伪**（D-084）：fast 档 candidate 仅 20、scope 有 100+，
+  #   看似是召回截断挡住了相关记忆（SC/SF cand_hit=0），但 force_candidate=150
+  #   放开候选后**毫无改善**（SD/SE 不变，fact 反从 0.3619 降到 0.2952）。
+  #   → 截断不是瓶颈，相关记忆不在可见池内；不再保留该覆盖。
+  # force_candidate: 150
+graph_provenance: "D-084 cross-agent ontology: data/graph_dataset_agent.jsonl"

@@ -1,0 +1,28 @@
+# D-069 改进组：语义源 strength 用 relevance 填补（semantic_strength_fill: relevance）
+#   λ=0.7（默认）。若本组 > graph_g4_sem5（0.2206）且逼近 λ=0 的 0.3968，
+#   则证明「语义源判 strength=0」是设计缺陷，填补后语义扩展不再依赖 λ。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.7
+  quota_tau: 0.5
+  min_quota: 1
+  semantic_source_topk: 5
+  semantic_strength_fill: relevance
+budget:
+  default_tier: full
+  adaptive: false
+graph_provenance: "D-069 改进组 fill=relevance λ=0.7"

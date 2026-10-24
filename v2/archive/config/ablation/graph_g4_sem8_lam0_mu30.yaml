@@ -1,0 +1,28 @@
+# D-073：λ=0 + 语义池 8 + 源软偏置 mu=3.0（D-072 证实 mu 是正解，继续上探最优点）
+# 单变量对照：只改 quota_mu，其余与 sem8_lam0 完全一致
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  quota_mu: 3.0
+  min_quota: 1
+  semantic_source_topk: 8
+  use_graph_neighbors: true
+budget:
+  default_tier: full
+  adaptive: false
+graph_provenance: "D-073 quota_mu=3.0"

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>节点控制台 · SRTP 多智能体记忆共享调度</title>
+<script>
+  /* 首屏同步主题，避免刷新时闪一下白底（必须在样式表之前） */
+  (function(){try{var t=localStorage.getItem('srtp.theme');
+    if(t!=='dark'&&t!=='light'){t='dark';}   /* D-057 默认暗色 */
+    
+    /* D-061：高对比首屏同步，否则刷新会闪一下低对比 */
+    var c=localStorage.getItem('srtp.contrast');
+    if(c==='high'){document.documentElement.setAttribute('data-contrast','high');}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
+</script>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="navlink on" href="/">控制台</a>
+    <a class="navlink" id="canvasLink" href="/canvas">会话画布</a>
+    <a class="navlink" href="/graph">图拓扑</a>
+    <h1>控制台 · 跨节点记忆共享调度</h1>
+    <span class="sub">图结构下的节点视图 · 调度按 query 选源，把命中节点的记忆共享过来</span>
+    <span class="spacer"></span>
+    <span id="modeBadge" class="badge headless">检测中…</span>
+    <button class="theme-btn" id="contrastBtn" title="高对比模式（强光/投影下更清晰）" aria-label="切换高对比模式"></button>
+    <button class="theme-btn" id="themeBtn" title="切换暗色/亮色" aria-label="切换暗色或亮色"></button>
+  </header>
+
+  <main class="layout">
+    <!-- 左：当前节点所在会话的上下文历史 -->
+    <section class="ctx">
+      <div class="sessbar" id="sessbar"></div>
+      <div class="messages" id="messages">
+        <div class="empty">
+          <div class="empty-art" aria-hidden="true">
+            <svg viewBox="0 0 120 72" fill="none" stroke="currentColor" stroke-width="1.6">
+              <rect x="6" y="10" width="34" height="24" rx="5"/>
+              <rect x="80" y="38" width="34" height="24" rx="5"/>
+              <rect x="6" y="44" width="34" height="18" rx="5" opacity=".45"/>
+              <path d="M40 22h22a8 8 0 0 1 8 8v14" stroke-dasharray="4 3"/>
+              <path d="M40 52h14a6 6 0 0 1 6 6v4" stroke-dasharray="4 3" opacity=".45"/>
+            </svg>
+          </div>
+          <b>还没有会话记录</b>
+          <p>在上方选择一个会话节点，然后提问 —— 右侧会展示这一轮<b>真实</b>的调度明细：<br>
+             常驻池召回 → 四维打分 → 混合权重 → 排行榜 → 精选 ≤10 条写入共享池。</p>
+          <p class="dim">想先看结构？去「图拓扑」页看会话之间的依赖关系与选源过程。</p>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <input id="q" placeholder="请先在上方选择一个会话节点" autocomplete="off" />
+        <button type="submit" id="send" disabled>先选会话</button>
+      </form>
+      <div class="subcreate" id="subcreate">
+        <div class="cap">从当前节点 <span id="subFromRid">-</span> 创建下游节点（按第一问选源并共享记忆）</div>
+        <div class="row">
+          <input id="nsTitle" placeholder="下游节点名称（留空自动生成）" />
+        </div>
+        <div class="row">
+          <input id="nsQuery" placeholder="下游节点的第一问 —— 调度按它选源并共享记忆" />
+          <button class="go" id="nsGo">创建</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右：调度流水线可视化 -->
+    <section class="viz">
+      <div class="stepper" id="stepper">
+        <div class="node" data-s="input"><div class="t">用户输入</div><div class="d">节点内追问</div></div>
+        <div class="node" data-s="recall"><div class="t">私有记忆召回</div><div class="d">向量检索候选</div></div>
+        <div class="node" data-s="score"><div class="t">四维打分</div><div class="d">时间/语义/频率/任务</div></div>
+        <div class="node" data-s="weight"><div class="t">混合权重</div><div class="d">α·先验+β·学习</div></div>
+        <div class="node" data-s="rank"><div class="t">排行榜</div><div class="d">final 排序</div></div>
+        <div class="node" data-s="select"><div class="t">选源并共享</div><div class="d">精选 ≤10 条注入</div></div>
+        <div class="node" data-s="answer"><div class="t">节点 Agent</div><div class="d">基于私有 + 共享记忆作答</div></div>
+      </div>
+
+      <div class="poolmap">
+        <svg id="poolsvg" viewBox="0 0 1000 560" preserveAspectRatio="xMidYMid meet">
+          <defs>
+            <linearGradient id="rg" x1="0" y1="0" x2="0" y2="1">
+              <stop class="rg-a" offset="0" stop-color="#888"/><stop class="rg-b" offset="1" stop-color="#666"/>
+            </linearGradient>
+            <linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
+              <stop class="sg-a" offset="0" stop-color="#777"/><stop class="sg-b" offset="1" stop-color="#555"/>
+            </linearGradient>
+            <!-- D-057：光晕滤镜，让"本轮选中"的记忆在深底上跳出来 -->
+            <filter id="ptGlow" x="-90%" y="-90%" width="280%" height="280%">
+              <feGaussianBlur stdDeviation="5" result="b"/>
+              <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <rect x="20" y="40" width="450" height="470" rx="14" fill="url(#rg)" class="pool-r" stroke="#888"/>
+          <rect x="530" y="40" width="450" height="470" rx="14" fill="url(#sg)" class="pool-s" stroke="#777"/>
+          <text x="245" y="30" text-anchor="middle" font-size="14" fill="var(--brand-d)" font-weight="600">节点私有记忆 · 全量只读</text>
+          <text x="755" y="30" text-anchor="middle" font-size="14" fill="var(--accent)" font-weight="600">共享记忆 · 调度精选 ≤10</text>
+          <g id="flows"></g>
+          <g id="residentDots"></g>
+          <g id="sharedDots"></g>
+          <text x="500" y="546" text-anchor="middle" font-size="10.5" fill="var(--mute)">一条记忆归属一个节点，可被多个节点共享 —— 调度按当前 query 选源，把命中节点的记忆共享过来。</text>
+        </svg>
+        <div class="legend">
+          <span><i style="background:#6b74f0"></i>● 未命中</span>
+          <span><i style="background:#8b93ff;box-shadow:0 0 8px rgba(139,147,255,.8)"></i>● 本轮召回候选</span>
+          <span><i style="background:#22d3ee;box-shadow:0 0 10px rgba(34,211,238,.9)"></i>◆ 本轮选中并共享</span>
+          <span><i style="background:#a78bfa;border:1.5px dashed #a78bfa"></i>虚线 = 该记忆来自上游源节点</span>
+          <span style="color:var(--mute)">散点颜色 = 记忆归属的节点</span>
+        </div>
+      </div>
+
+      <div class="detail" id="detail">
+        <div class="empty">在左侧节点会话中追问，这里展示该回合的真实调度明细（四维打分 / 混合权重 / 选源与共享）。</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 创建下游节点：全流程过渡（当前节点 → 选源与共享 → 节点就绪） -->
+  <div class="flowov" id="flowov">
+    <div class="cap" id="flowCap">正在创建下游节点…</div>
+    <div class="flowsteps">
+      <div class="fstep" id="fs1"><div class="t">当前节点</div><div class="d" id="fs1d">-</div></div>
+      <div class="fsep">›</div>
+      <div class="fstep" id="fs2"><div class="t">选源与共享（按第一问）</div><div class="d" id="fs2d">-</div></div>
+      <div class="fsep">›</div>
+      <div class="fstep" id="fs3"><div class="t">节点就绪</div><div class="d" id="fs3d">-</div></div>
+    </div>
+  </div>
+
+<script src="/static/theme.js"></script>
+<script src="/static/dashboard.js"></script>
+</body>
+</html>

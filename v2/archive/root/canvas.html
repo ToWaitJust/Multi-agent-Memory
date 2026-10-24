@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SRTP · 会话画布（节点与共享）</title>
+<script>
+  /* 首屏同步主题，避免刷新时闪一下白底（必须在样式表之前） */
+  (function(){try{var t=localStorage.getItem("srtp.theme");
+    if(t!=="dark"&&t!=="light"){t="dark";}   /* D-057 默认暗色 */
+    
+    /* D-061：高对比首屏同步，否则刷新会闪一下低对比 */
+    var c=localStorage.getItem("srtp.contrast");
+    if(c==="high"){document.documentElement.setAttribute("data-contrast","high");}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();
+</script>
+
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/canvas.css">
+</head>
+<body>
+<!-- D-064：header 必须带 .topbar —— app.css 的导航样式（含 .navlink.on 选中态）
+     全部挂在 .topbar 下；这里原来是裸 <header>，靠 canvas.css 自己的 header{}
+     兜住了布局，所以"看着没坏"，但选中态/亮色/高对比覆盖全都不生效。 -->
+<header class="topbar">
+  <a class="navlink" href="/">控制台</a>
+  <a class="navlink on" href="/canvas">会话画布</a>
+  <a class="navlink" href="/graph">图拓扑</a>
+  <h1>会话画布 · 节点与共享</h1>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--accent)"></span>当前节点</span>
+    <span><span class="dot" style="background:var(--brand)"></span>下游节点</span>
+    <span><span class="dot" style="background:var(--violet);border-radius:50%"></span>虚线 = 共享了上游记忆</span>
+    <span style="color:var(--sub)">拖动节点调整布局 · 点击节点进入控制台</span>
+  </div>
+  <span class="spacer"></span>
+  <button class="theme-btn" id="resetLayoutBtn" title="恢复默认布局（清空已拖动的位置）" aria-label="恢复默认布局">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+  </button>
+  <button class="theme-btn" id="contrastBtn" title="高对比模式（强光/投影下更清晰）" aria-label="切换高对比模式">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></svg>
+  </button>
+  <button class="theme-btn" id="themeBtn" title="切换暗色/亮色" aria-label="切换暗色或亮色">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+  </button>
+</header>
+
+<div class="stagewrap">
+  <div class="stage" id="stage"><div class="empty" id="stageEmpty">
+      <div class="cv-art" aria-hidden="true">
+        <svg viewBox="0 0 150 74" fill="none" stroke="currentColor" stroke-width="1.6">
+          <rect x="8" y="30" width="42" height="26" rx="6"/>
+          <rect x="98" y="14" width="42" height="24" rx="6" opacity=".7"/>
+          <rect x="98" y="46" width="42" height="22" rx="6" opacity=".5"/>
+          <path d="M50 40h20a6 6 0 0 1 6 6v2" stroke-dasharray="4 3"/>
+          <path d="M50 46h14a6 6 0 0 0-6-6" stroke-dasharray="4 3" opacity=".6"/>
+        </svg>
+      </div>
+      <b>还没有会话画布</b>
+      <p>一个问答回合 = 一个节点；下游节点通过<b>共享上游记忆</b>获得额外上下文，可独立问答。</p>
+      <p class="dim">先在「控制台」提一个问题产生节点，再在回合上「创建下游节点」，即可看到跨节点共享链路。</p>
+    </div>
+    <svg id="cv" xmlns="http://www.w3.org/2000/svg"></svg>
+<script src="/static/theme.js"></script>
+<script src="/static/canvas.js"></script>
+</body>
+</html>

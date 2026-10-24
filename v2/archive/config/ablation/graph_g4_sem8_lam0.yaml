@@ -1,0 +1,27 @@
+# D-069 对照 A：λ=0 + 语义源池 8，**保留**图邻域
+#   用途：与 graph_g4_sem8_lam0_nog 逐位对照，回答「λ=0 时图邻域是否还有独立贡献」。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  min_quota: 1
+  semantic_source_topk: 8
+  use_graph_neighbors: true
+budget:
+  default_tier: full
+  adaptive: false
+graph_provenance: "D-069 对照 A"

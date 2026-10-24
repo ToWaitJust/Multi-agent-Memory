@@ -1,0 +1,32 @@
+# D-074 阶梯消融 · 第 1 级：单源（source_topk=1）
+#   与 graph_g4_sem8_lam0 的**唯一差别是 source_topk**（1 vs 3）——
+#   候选源池生成方式（图邻域 ∪ 语义 top-8）、λ=0、quota_mode 全部相同。
+#   这样"单源 vs 多源"的核心主张才是干净的单变量对照。
+#   ⚠️ 旧 graph_g2 是 λ=0.7 + 无语义扩展，语义近邻 strength=0 永远选不到 →
+#      那样比的话，多源组多了"能用语义源"这个额外优势，对比不公平，故不用。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 1
+  quota_mode: strength
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  quota_mu: 0.2
+  min_quota: 1
+  semantic_source_topk: 8
+  use_graph_neighbors: true
+budget:
+  default_tier: full
+  adaptive: false
+graph_provenance: "D-074 single-source st=1 lam0 sem8 mu0.2"

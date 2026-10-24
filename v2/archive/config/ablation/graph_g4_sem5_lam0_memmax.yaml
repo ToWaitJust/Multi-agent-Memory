@@ -1,0 +1,29 @@
+# D-070：λ=0 + 语义池 5 + **记忆级**源 relevance（max）。
+#   对照基线 graph_g4_sem5_lam0（topic 级，recall 0.3968）。
+#   假设：topic emb 是会话摘要语义，分辨率不足；直接用"节点下记忆与 query 的余弦"
+#   能更准地回答"这个节点下有没有相关记忆"，从而提升 source_hit。
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  min_quota: 1
+  semantic_source_topk: 5
+  source_relevance: memory_max
+budget:
+  default_tier: full
+  adaptive: false
+graph_provenance: "D-070 memory_max"
