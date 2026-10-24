@@ -101,3 +101,11 @@
   - **B.（推荐）headless 自实现轻量多 agent 运行时**（旧工程验证可行；最符合"框架可改不被束缚"；真实锚点核心=OfficeBench 真实任务+可复现 agent 运行时；公平对照靠统一记忆后端插槽，与框架无关）。
 - 次要缺失（scipy/sklearn/jieba）：不阻塞，M3/M5 补装，记可补项。
 - **待拍板**：A vs B。定后更新 03 执行壳章节并起手 M1。OfficeBench 可获取性下一轮探。
+
+### agentscope 定位结果 + A/B 校准（2026-10-24）
+
+- 遍历 E:\dev-tools 全部 8 个 python（全局 python + srtp-memory 等 7 env）：**agentscope 全 MISSING（8/8，确实没装，非没找到）** → 印证旧工程 headless 跑通、从没用 agentscope。（用户曾以为 E 盘有，实为记混；torch/faiss/dashscope 确在 srtp-memory。）
+- **第 2 点结论校准**：框架提升说服力但**前提是能用**；现 agentscope 不存在 → 真实选择 = 要不要为主路线先投入装+验证 agentscope。
+- **三选项**：A 全程（装 agentscope 作主壳，说服力最高但 M1 新增安装/版本/依赖/网络风险）；**B 为主 + 投稿前补 A 对接（推荐）**；纯 B。
+- **推荐 B 为主 + 投稿前补 A**：① 科研硬通货是实验证据非框架（第 2 点自证）② agentscope 没装，主路线背它不划算 ③ 框架背书后补 ROI 更高 ④ 符合"不被束缚"拍板。
+- **待涂总拍板**：A 全程 / B 为主 + 补 A（推荐）/ 纯 B。可选：uv dry-run 评估装 agentscope 依赖成本。次要缺失 scipy/sklearn/jieba M3/M5 补。OfficeBench 可获取性待探。
