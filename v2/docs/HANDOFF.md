@@ -144,3 +144,11 @@
 - 自测通过（`test_t1_3.py`）：倒排正确 + 池视图一致性 + fetch 去重。
 - **M1 进度**：T1.1 ✅ infra、T1.3 ✅ shared_pool；剩 **T1.2**（AgentScope 接管适配器 + OfficeBench Full-Context 跑通）。
 - **T1.2 前置待探**：① AgentScope 2.0.6 的 agent/memory 后端 API；② OfficeBench 可获取性（一直未确认，关系"真实锚点"是否成立）。
+
+### T1.2 前置探查结果（2026-10-24）
+
+- **AgentScope 2.0.6 顶层模块**：agent / embedding / rag / middleware / message / model / state / app / tool / ...（**无独立 memory 顶层**；接管点候选 = agent 内 memory 中间件或 rag，待深入）。
+- **OfficeBench（VERIFIED）**：github.com/zlwang-cs/OfficeBench，arXiv 2407.19056，300 tasks（Single93 / Two95 / Three112），Exact/Fuzzy/Execution 评估。
+- **关键现实**：OfficeBench 原版 = Docker + py3.10 + intercode 框架 + OpenAI/Gemini/vLLM（Linux）；与 srtp-memory(py3.13) + AgentScope + Windows 不匹配，直接跑原版成本高（Docker/py3.10/clone 需代理）。
+- **务实方案（待涂总确认 = LEGOMem 思路 + 框架可改）**：不跑原版 Docker；取 OfficeBench 公开 tasks JSON（纯数据）作"真实任务锚点种子"，在自己 AgentScope 壳里抽任务依赖 → 构造共享池 + GT → 评调度质量；端到端 office 操作仅辅助权衡（02 本就"不 claim 端到端"）。既拿真实锚点可信度，又不被 Docker/py3.10 束缚。
+- **待涂总拍板**：① OfficeBench 取数据(推荐) vs 跑原版 Docker；② tasks 数据获取方式（clone 需代理，沙箱 github 直连超时 → 或涂总本地提供）。
