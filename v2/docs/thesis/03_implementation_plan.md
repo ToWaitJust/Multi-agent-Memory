@@ -234,6 +234,7 @@ class SchedulerMemoryAdapter:
   - 验收：缓存命中生效；`fork_rng` 下 n=20 两次**逐位一致**。
 - **T1.2** `superagent_shell` 记忆后端插槽 + `event_loader` 三层映射。
   - 验收：Super-agent 原型在 Full-Context（空调度）下跑通 Trigger→Thread→Ticket 事件流，且三层映射可复现、无报错。
+  - **状态（2026-11-05）**：`event_loader.py` **契约层已落地 + 5 项自测通过**（三层映射/幂等/多对多/边界前置条件/`long_horizon` 程序化 GT）；`from_sqlite()` 接真实原型库**未实现、未实测**（`diagnostics["sqlite_adapter"]="NOT_IMPLEMENTED"`），仍是 T1.2 未完成项。详见 `04` Part D6。
 - **T1.3** `models` + `shared_pool`（1 实体池 + N 视图）。
   - 验收：`owner_agent` 倒排正确；池与视图一致性。
 
@@ -282,6 +283,6 @@ class SchedulerMemoryAdapter:
 - **接入方式（工程事实）**：原型是 TypeScript/Node，我们 Python。方案 = **只读其 SQLite 持久化领域对象**（Trigger/Thread/Ticket/Subscription）+ 提供「记忆后端插槽」适配层，**不要求跑它的 Docker/Node 环境**。此方案为设计决策，T1.2 验收时须实测验证。
 - **三层映射（GT 构造生命线）**：`Trigger → MemoryItem`、`Thread → GraphNode`、`Subscription/Correlation → GraphEdge`、`Ticket 所属 Worker → owner_agent`。`event_loader.py` 必须先落地并单测这层映射，再谈 GT。
 - **第 6 场景 `long_horizon`（决策 2 采纳，带硬边界）**：`pool_builder.py` 增加跨月时间跨度 + 陈旧/冲突/淘汰三类干扰的构造分支；GT 仍由 `gt_generator.py` 程序化生成；**沿用现有 metrics，不新增指标族、不新增假设**（挂 H5/H3）；时间跨度写死上限。
-- **3（上下文边界 / A2A）不纳入（建议 Kill，待涂总最终拍板）**：`owner_agent`/`privacy_flag` 仅作**给定前置条件**，放在 §5.6 硬约束过滤里当前置输入，不是被优化输出；不新增越界率/泄露率指标族、不新增边界划分自变量。理由见 02 v1.1 修订（聚焦度判据：会 +1 自变量 / +1 指标族 / +1 claim）。
+- **3（上下文边界 / A2A）不纳入（2026-11-05 涂总确认 Kill ✅，定稿）**：`owner_agent`/`privacy_flag` 仅作**给定前置条件**，放在 §5.6 硬约束过滤里当前置输入，不是被优化输出；不新增越界率/泄露率指标族、不新增边界划分自变量。理由见 02 v1.1 修订（聚焦度判据：会 +1 自变量 / +1 指标族 / +1 claim）。
 - **环境事实**：AgentScope 2.0.6 仍已装在 srtp-memory，可作补充对照，但**不再是主执行壳**。
 - **可信度缓解**：原型是 research prototype、非产品 → 可信度靠「真实系统结构 + 程序化 GT + 完整基线」三支柱，不靠框架名气；论文 Scope 明确「评调度质量层，不评 coding 能力」。
