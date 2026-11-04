@@ -31,6 +31,7 @@ class QueryContext:
     task_stage: str
     budget: int                      # 剩余 token 预算
     condition_emb: Optional[Any] = None  # 32 维条件向量（个性化）
+    node_id: Optional[str] = None   # 触发查询的当前节点（Thread/Worker），选源锚点
 
 
 @dataclass
