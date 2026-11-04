@@ -71,10 +71,13 @@ class HybridScorer:
 
     def score(self, item: MemoryItem, qctx: QueryContext) -> float:
         prior = self.llm_prior_fn(item, qctx, self._query_emb)
-        src_conf = self._source_conf.get(item.owner_agent, 0.0)
+        # E6#4 修正：源置信度只放大「自身也相关」的项，不当作全局广播
+        # （修复 E5#4：agent-max 余弦广播给同源干扰项 → 挤出相关项）。
+        # prior 已落在 [-1,1]，clip 到 [0,1] 保证放大器非负。
+        src_term = self._source_conf.get(item.owner_agent, 0.0) * max(prior, 0.0)
         if self.mlp is None or qctx.condition_emb is None:
-            # β 路径退化：未提供可学习分支或条件 → 仅 α·prior + β·源置信度（确定性代理）
-            return self.alpha * prior + self.beta * src_conf
+            # β 路径退化：未提供可学习分支或条件 → α·prior + β·(源置信度×自身相关)
+            return self.alpha * prior + self.beta * src_term
         with fork_rng(DEFAULT_MLP_SEED):
             x = torch.cat([
                 torch.as_tensor(np.asarray(item.embedding, np.float32)),

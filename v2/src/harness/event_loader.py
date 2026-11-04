@@ -239,7 +239,17 @@ def make_long_horizon_episode(seed: int = 42, span_days: float = 90.0,
         rnd = _random.Random(seed)
         day = 86400.0
         t_now = span_days * day
-        threads = [ThreadRecord(f"T{i}", f"topic-{i}", "github", i * day)
+        # 真实化 node topic（E6#5）：让节点 embedding 有区分度，
+        # 否则 "topic-i" 在真实 embedding 下余弦都趋近、选源信号全丢。
+        _TOPICS = [
+            "backend service deployment and runtime config",
+            "database schema and connection pool tuning",
+            "frontend build pipeline and CI",
+            "auth service and token rotation",
+            "logging and observability setup",
+            "incident postmortem and rollback",
+        ]
+        threads = [ThreadRecord(f"T{i}", _TOPICS[i], "github", i * day)
                    for i in range(6)]
         tickets = [TicketRecord(f"K{i}", f"worker-{i % 3}", [f"T{i}"], "open",
                                 f"scope-{i}") for i in range(6)]
@@ -247,6 +257,11 @@ def make_long_horizon_episode(seed: int = 42, span_days: float = 90.0,
         # 多对多证据：K0 也订阅 T1
         subs.append(SubscriptionRecord("K0", "T1"))
         corrs = [CorrelationRecord("T0", "T1", "shared-trigger")]
+        # 让 query 节点 T0 拥有入边邻居（T1-T4）：修复 e2e「死图」，
+        # 使 SourceSelector 的图选源分支真正参与（E6#5）。
+        # 注：REL1-4 分别挂在 T1-T4，图路由恰好覆盖 GT 主体（REL0 在 T0 自身，由语义兜底）。
+        corrs += [CorrelationRecord(f"T{i}", "T0", f"shared-trigger-{i}")
+                  for i in range(1, 5)]
 
         triggers: List[TriggerRecord] = []
         gt: Set[str] = set()
@@ -283,7 +298,7 @@ def make_long_horizon_episode(seed: int = 42, span_days: float = 90.0,
         qctx = QueryContext(
             query="what is the current conclusion of topic relevant facts?",
             agent_role="worker-0", task_stage="long_horizon",
-            budget=len(gt))
+            budget=len(gt), node_id="thr:T0")
 
         return {
             "scene": "long_horizon",

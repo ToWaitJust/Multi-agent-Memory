@@ -35,6 +35,7 @@ from scheduler.source_selector import SourceSelector  # noqa: E402
 from scheduler.scorer import HybridScorer  # noqa: E402
 from scheduler.budget import BudgetController  # noqa: E402
 from scheduler.coordinator import MemoryScheduler  # noqa: E402
+from scheduler.config import LAMBDA_DEFAULT  # noqa: E402
 from harness import gt_generator as gt  # noqa: E402
 from harness.event_loader import make_long_horizon_episode  # noqa: E402
 
@@ -89,15 +90,16 @@ def strategy_relevance(mapping, qctx, embedder) -> List[str]:
     return take_until_budget([mid for mid, _ in scored], mapping.pool, qctx.budget)
 
 
-def strategy_structured(mapping, qctx, embedder) -> List[str]:
+def strategy_structured(mapping, qctx, embedder, lam=LAMBDA_DEFAULT) -> List[str]:
     graph = MemoryGraph(mapping.nodes, mapping.edges, embedder=embedder)
     sched = MemoryScheduler(mapping.pool, graph, embedder,
-                            HybridScorer(), SourceSelector(graph), BudgetController())
+                            HybridScorer(),
+                            SourceSelector(graph, lam=lam), BudgetController())
     dec = sched.schedule(qctx)
     return dec.injection_order
 
 
-def run_once(embedder, seed: int, real: bool):
+def run_once(embedder, seed: int, real: bool, lam=LAMBDA_DEFAULT):
     ep = make_long_horizon_episode(seed=seed, span_days=90.0, n_relevant=5)
     mapping = ep["mapping"]
     _fill_embeddings(mapping.pool, embedder)
@@ -109,7 +111,7 @@ def run_once(embedder, seed: int, real: bool):
     K = ep["K"]
     full = strategy_full(mapping)
     rel = strategy_relevance(mapping, qctx, embedder)
-    struct = strategy_structured(mapping, qctx, embedder)
+    struct = strategy_structured(mapping, qctx, embedder, lam=lam)
     return {
         "full": gt.evaluate(full, gt_set, K),
         "rel": gt.evaluate(rel, gt_set, K),
@@ -118,11 +120,25 @@ def run_once(embedder, seed: int, real: bool):
     }
 
 
+def _summarize(rows, tag=""):
+    print(f"\n=== long_horizon 端到端对比 {tag} (seeds={len(rows)}) ===")
+    for name in ("full", "rel", "struct"):
+        rec = float(np.mean([r[name]["recall"] for r in rows]))
+        mrr = float(np.mean([r[name]["mrr"] for r in rows]))
+        ndcg = float(np.mean([r[name]["ndcg"] for r in rows]))
+        ceil = float(np.mean([r[name]["ceiling"] for r in rows]))
+        print(f"  {name:8s} recall={rec:.4f}  mrr={mrr:.4f}  ndcg={ndcg:.4f}  ceiling={ceil:.3f}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--real", action="store_true", help="接真实 DashScope embedding")
     ap.add_argument("--seeds", type=int, default=5)
+    ap.add_argument("--lam", type=float, default=None,
+                    help="覆盖选源 λ（默认用 config.LAMBDA_DEFAULT）；"
+                         "用于 E6#1 重标定扫描 {0,0.3,0.7}")
     args = ap.parse_args()
+    lam = args.lam if args.lam is not None else LAMBDA_DEFAULT
 
     if args.real:
         from infra.embedding import DashScopeEmbedder
@@ -134,15 +150,9 @@ def main():
 
     rows = []
     for s in range(args.seeds):
-        rows.append(run_once(embedder, 42 + s, args.real))
+        rows.append(run_once(embedder, 42 + s, args.real, lam=lam))
 
-    print(f"\n=== long_horizon 端到端对比 (seeds={args.seeds}) ===")
-    for name in ("full", "rel", "struct"):
-        rec = float(np.mean([r[name]["recall"] for r in rows]))
-        mrr = float(np.mean([r[name]["mrr"] for r in rows]))
-        ndcg = float(np.mean([r[name]["ndcg"] for r in rows]))
-        ceil = float(np.mean([r[name]["ceiling"] for r in rows]))
-        print(f"  {name:8s} recall={rec:.4f}  mrr={mrr:.4f}  ndcg={ndcg:.4f}  ceiling={ceil:.3f}")
+    _summarize(rows, tag=f"(λ={lam})")
     print("\n诚实边界：合成数据 + 代理打分；证据等级=机制演示级，不进论文 Results。")
     print("目的：验证四阶段调度器在真实 pipeline 可跑通 + D5 自适应μ结论已工程化落地。")
 

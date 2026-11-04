@@ -67,3 +67,40 @@
 > 与 D5 实验的关系：D5 验证的是「若已知相关源（oracle scope），加源偏置能提升」的**上限**；
 > 真实调度器要"自己"判断相关源，当前 selector（λ=0 纯语义）判断力不足 → 偏置用错地方。
 > 这恰是"可学习路由主轴"应解决的——MLP 应学会预测"哪个源/哪项记忆对当前 query 关键"，而非靠语义余弦。
+
+## E8 链路实测：图死 + source_conf 负作用（2026-11-05 深夜）
+
+> 动机：涂总要求解释 freshness/conflict 后，实测发现 e2e 调度器长期"图不参与"。
+> 方法：按 D-063 纪律"报功能通不通先实测链路"，逐层读 `coordinator.py` / `shared_pool.py` / `budget.py` / `source_selector.py`。
+
+### E8.1 根因 A：e2e 的图是死的（E6#5 部分修复）
+- `make_long_horizon_episode` 构造的 `qctx` **从没设 `node_id`**，而 `SourceSelector.select` 只有拿到 `node_id` 才走「图入边邻居」分支。
+- 后果：`src_score = λ·strength + (1-λ)·cos` 里 strength 恒为 0 → **λ 怎么调都无效**（图拓扑零参与），我们核心创新（图跨 agent 共享调度）在 e2e 从未被跑过。
+- 修复：① threads 给真实 topic（"topic-i" 在真实 embedding 下余弦趋同，选源信号全丢）；② `qctx.node_id="thr:T0"`；③ 给 T0 加 T1–T4 的入边（references 0.5），使图选源真正参与。
+- 实测：图分支激活，但 **λ 扫描 {0,0.3,0.7} 仍逐位相同** → 见 E8.2。
+
+### E8.2 根因 B：场景太小，图选源冗余（E6#1 暂失意义）
+- `SEMANTIC_TOPK=8` 在只有 6 个 topic 的小图里**已覆盖全部节点** → 图选源没带来任何新候选源。
+- 故 λ 改变 agent 排序，但 `pool.fetch(sources)` 取的候选池不变 → recall 不变。λ 重标定须等 E6#2 难例（场景够大/够难）才有意义。
+
+### E8.3 根因 C：source_conf 负作用（E6#4 已修）
+- `coordinator.py:66` 把「某源里**最相关记忆**的最大余弦」广播给该源**所有**记忆（含陈旧/冲突/低质干扰项）。
+- 后果：与 REL0 同属 worker-0 的干扰项被一并抬高 → 把 REL1/2/3 挤出 top-K → **struct recall 0.4 < RAG 1.0**。正是 E5#4。
+- 修复（`scorer.py`）：源置信度只放大「自身也相关」的项（乘子 `max(prior,0)`），不再全局广播。
+- 实测（real，1 seed）：struct recall **0.4 → 0.6**，mrr 0.5 持平，ndcg 0.345→0.515。仍低于 RAG 1.0。
+
+### E8.4 诚实结论
+- 当前 struct 0.6 < RAG 1.0 的根因是 **E5#1（合成场景太易）**：纯语义余弦已最优，没有给"非语义信号"留增量空间。
+- 因此：① E6#2 难例（让 RAG 也会错）是让调度器显增量的**前提**；② E6#3 新鲜度/冲突机制是**唯一**能在 stale/conflict 场景打败 RAG 的杠杆——因为它落在禁用的 time 维度上，须涂总拍板。
+- 已修（非方向性）：E6#5（图接线+真实 node topic）、E6#4（source_conf 乘子修正）。
+- 待涂总拍板/设计：E6#2（难例构造，scene 设计有取舍）、E6#3（触碰 time 红线做新鲜度/冲突机制）。
+- 证据等级：机制演示级（合成 + 真实 embedding），**不进论文 Results**。
+
+## E6 状态表（2026-11-05 更新）
+| 项 | 状态 | 说明 |
+|---|---|---|
+| E6#1 λ 重标定 | ⏸ 暂失意义 | 场景太小，图选源冗余；待 E6#2 难例后重扫 |
+| E6#2 构造难例 | ⏳ 待设计 | 须让纯语义 RAG 也错，调度器非语义信号才有用武之地；scene 设计有取舍，待涂总确认方向 |
+| E6#3 新鲜度/冲突机制 | ⏳ **待涂总拍板（方向性）** | 触碰 time 红线；long_horizon 难点恰在 stale/conflict，当前禁用 time 维；是否新增为可学习特征 |
+| E6#4 source_conf 修正 | ✅ 已修 | 乘子门控，struct recall 0.4→0.6 |
+| E6#5 selector node 补全 | ✅ 部分已修 | 接线 node_id + 真实 topic + 入边；selector 仍需在真实场景带内容摘要 |
