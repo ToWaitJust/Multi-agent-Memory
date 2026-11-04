@@ -152,3 +152,15 @@
 - **关键现实**：OfficeBench 原版 = Docker + py3.10 + intercode 框架 + OpenAI/Gemini/vLLM（Linux）；与 srtp-memory(py3.13) + AgentScope + Windows 不匹配，直接跑原版成本高（Docker/py3.10/clone 需代理）。
 - **务实方案（待涂总确认 = LEGOMem 思路 + 框架可改）**：不跑原版 Docker；取 OfficeBench 公开 tasks JSON（纯数据）作"真实任务锚点种子"，在自己 AgentScope 壳里抽任务依赖 → 构造共享池 + GT → 评调度质量；端到端 office 操作仅辅助权衡（02 本就"不 claim 端到端"）。既拿真实锚点可信度，又不被 Docker/py3.10 束缚。
 - **待涂总拍板**：① OfficeBench 取数据(推荐) vs 跑原版 Docker；② tasks 数据获取方式（clone 需代理，沙箱 github 直连超时 → 或涂总本地提供）。
+
+---
+
+## 2026-11-05 · 长程模式复述 + DeepSeek Super-agent 调研 + 初步科研 #1（阶段收口）
+
+- **长程模式复述**（涂总要求先做）：授权原话 `2026-09-28.md:3`「一直推进、自主决策、决策写文档、效果不好就找原因多测方案」；10 条含「**阶段收口才汇报**」「**方向性决策不代决**」（`2026-10-24.md:66`）「自主跑实验验证」「只做最要紧的事」「课题确定期常沟通」；beam search 五标准 + 负面结果如实记录。历史检索服务只保留近一周/放宽报 400，定义以项目日志为准。
+- **产物**：`v2/docs/thesis/04_superagent_investigation.md`（Part A 生动形象区 / Part B 严肃调查区 / Part C 分析报告 / Part D 初步科研结果）、`v2/experiments/exp_superagent_schedule.py`。
+- **调研（V1 官方全文 + V2 仓库 docs + M 媒体交叉）**：2026-10-31 20:29 DeepSeek Harness《Super-agent 设计探索》+ MIT 原型 `dsh-superagent-prototype`。四特征/五模块/五原语(Source/Trigger/Thread/Mandate/Ticket)/Eval 无状态/Engine 唯一写者。官方实验 p50 12.4 / p95 15.7 vs 29.5 min、去直通 +30% 决定 +37% token(2323万→3177万)、批处理 6.4s→1.6s。**合成负载、5 次、无独立复现、以更多 token 换时间**。
+- **★ 核心分析结论**：官方 8.1「跨月长程记忆是主要瓶颈」「全局记忆问题未解前 Router 切分权衡始终存在」、8.3「上下文边界与 A2A」、8.4 安全隐私 = **我们课题的权威缺口背书**。他们调度任务/消息路由，我们调度记忆/上下文注入；订阅=结构绑定=「分配」，我们做查询驱动「调度」，差异化干净；他们无 GT/无调度质量指标/无基线 → 我们补「度量」。
+- **初步科研 #1（自主选点，不改 claim/锚点）**：20 seeds 机制同向性验证。**v1 负结果保留**：structured ≡ relevance（图选源零增量）→ 根因是合成数据缺「语义相似但归属错误源」干扰项（D-068 重演，先疑实验设置）。**v2 修正后**：结构化 vs 纯语义 RAG recall +0.0612 / MRR +0.3372，token 降 98.9%，位置感知 +0.0035/+0.0075，直通省开销与官方**方向同向**（+500%/+172.2% 为未校准代理，只比方向）。诚实边界：机制演示级，不进 Results；recall 0.3327 远低于天花板 → 选源可达性仍是主天花板。
+- **待涂总拍板（不代决，3 项）**：① 是否把 Super-agent 原型升为 benchmark 真实锚点（替代/补充 OfficeBench）；② 是否新增「跨月长程记忆」场景；③ 是否纳入「上下文边界/A2A 隔离实例间共享」。
+- **未动**：02/03 的实验设计、课题 claim、真实锚点均未改。
