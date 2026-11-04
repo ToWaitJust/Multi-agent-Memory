@@ -37,3 +37,6 @@ __pycache__/
 
 # 临时抓取缓存（如第三方源码快照）
 .scratch/
+
+# embedding 落盘缓存（真实 API 结果，不进版本库）
+.cache/
