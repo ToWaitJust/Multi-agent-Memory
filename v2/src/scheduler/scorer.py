@@ -59,15 +59,22 @@ class HybridScorer:
         self.mlp = mlp
         self.llm_prior_fn = llm_prior_fn
         self._query_emb = None
+        self._source_conf: Dict[str, float] = {}   # owner_agent -> 源置信度（源级路由偏置）
 
     def set_query(self, query_emb) -> None:
         self._query_emb = query_emb
 
+    def set_source_conf(self, conf_map: Dict[str, float]) -> None:
+        """注入源置信度（coordinator 按候选源与 query 的语义匹配度计算）。
+        对应 D5 验证的「源偏置」机制 + RCR-Router 角色路由主轴。"""
+        self._source_conf = conf_map
+
     def score(self, item: MemoryItem, qctx: QueryContext) -> float:
         prior = self.llm_prior_fn(item, qctx, self._query_emb)
+        src_conf = self._source_conf.get(item.owner_agent, 0.0)
         if self.mlp is None or qctx.condition_emb is None:
-            # β 路径退化：未提供可学习分支或条件 → 仅 α·prior（诚实 fallback）
-            return self.alpha * prior
+            # β 路径退化：未提供可学习分支或条件 → 仅 α·prior + β·源置信度（确定性代理）
+            return self.alpha * prior + self.beta * src_conf
         with fork_rng(DEFAULT_MLP_SEED):
             x = torch.cat([
                 torch.as_tensor(np.asarray(item.embedding, np.float32)),

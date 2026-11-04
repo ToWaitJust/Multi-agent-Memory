@@ -189,3 +189,18 @@
 - **v3 自适应 μ 验证**：只用**可观测的池内外分数差**（不含 GT、不含 lift 真值）→ **4/4 干扰档全为正**，每档不劣于固定 μ；lift=1.2 时固定 μ=0.3 转负 −0.0047，自适应仍 **+0.1273**。完整科研循环：负结果 → 根因 → 假设 → 验证 → 支持主轴。**诚实**：是手工可观测公式、**不是训练出的可学习模型**，只能算机制验证，不进 Results。
 - **产物/文档**：04 新增 Part D5（扫描 + 机制解读）、D6（T1.2 落地与诚实边界）；03 §9 T1.2 状态标注「契约层已过、SQLite adapter 未实现」；exp 脚本加 `--sweep` 与自适应 μ 分支。
 - **下一步**：① `from_sqlite()` 接真实原型库实测（T1.2 唯一未完成项）；② 把自适应 μ 接进 `scorer.py` 的 MLP/条件化分支，用真实 embedding + 新锚点 GT 重验；③ 之后才谈 GT 生成器与 M3。
+
+---
+
+## 2026-11-05（续 3）· M2/M3 实现后实测诊断（长程模式连续推进，阶段收口）
+
+- **M2 完成并 commit b6de925**：四阶段模块 `graph/source_selector/scorer/budget/coordinator/feedback` + T2 自测全过（管道可跑 / 三跑逐位一致 / 隐私硬过滤 / 驱逐路径）；D5「自适应 μ」工程化进 `budget.py`。
+- **M3 完成并 commit 85fbdb9**：`gt_generator.py`（程序化 GT + recall/MRR/nDCG/ceiling）+ `exp_e2e_scheduler.py`（full/rel/struct 对比，--real 接 DashScope）。
+- **真实 DashScope 接入成功**：`embedding.py` 补 `.env` fallback（项目根 `.env` 读 key），真实调用 + 落盘缓存验证通过（**M1 核心承诺兑现**）。
+- **★ M2/M3 实测（负结果，如实保留）**：
+  - mock 下 struct MRR/nDCG 略优于 rel（0.33/0.36 vs 0.14/0.28），recall 持平 0.6。
+  - **real 下 rel=1.0（合成场景太易，纯语义已满分），struct recall 0.4 < rel**（且比改 source_conf 前 0.6 更差）→ source_conf 偏置引入噪声。
+- **根因链（见 `05_implementation_findings.md` E5）**：① 合成 query/relevant 文本同构→纯语义满分，无增量空间；② **λ=0 图拓扑零参与**（D-068 旧数据集结论，新场景须重标定）；③ time 禁用+冲突靠语义→缺非语义区分信号（long_horizon 难点恰在此）；④ source_conf 偏置实现 real 下负作用。
+- **待拍板/待做（E6，方向性不代决）**：λ 重新标定扫描；构造"语义近似但归属错"难例（D5-v2 教训）；是否新增新鲜度/冲突感知机制（触碰 time 维红线）；修正 source_conf 偏置；selector node topic 补全摘要。
+- **结论**：工程成功、未证实机制增量；问题大概率在**实验设置**（继承"指标不动先疑设置"纪律 D-036/040/043）。负结果保留不美化。
+- **未 commit（本轮改动）**：embedding.py(.env fallback) / scorer.py(source_conf) / coordinator.py(source_conf top-k+max) / 新建 05_implementation_findings.md。下轮起手先 commit 这批 + 按 E6 修设置。

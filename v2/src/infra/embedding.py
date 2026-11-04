@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 
@@ -23,9 +23,28 @@ class DashScopeEmbedder:
         self.dim = dim
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self._api_key = os.environ.get("DASHSCOPE_API_KEY")
+        self._api_key = self._resolve_api_key()
         self._hits = 0
         self._misses = 0
+
+    @staticmethod
+    def _resolve_api_key() -> Optional[str]:
+        """优先环境变量，缺失时从项目根 .env 加载（不依赖 python-dotenv）。"""
+        key = os.environ.get("DASHSCOPE_API_KEY")
+        if key:
+            return key
+        d = Path(os.getcwd())
+        for _ in range(5):
+            envf = d / ".env"
+            if envf.exists():
+                for line in envf.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line.startswith("DASHSCOPE_API_KEY="):
+                        return line.split("=", 1)[1].strip().strip('"').strip("'")
+            if d.parent == d:
+                break
+            d = d.parent
+        return None
 
     def _cache_path(self, text: str) -> Path:
         h = hashlib.sha1(f"{self.model}|{text}".encode("utf-8")).hexdigest()

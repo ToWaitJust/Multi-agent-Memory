@@ -47,8 +47,27 @@ class MemoryScheduler:
         # 硬约束过滤（决策3：privacy 是给定前置条件，不过滤打分）
         cand = [m for m in cand if not m.privacy_flag]
 
-        # B. 打分（α·prior ± β·mlp）
+        # 源置信度：仅对 top-k 选中源，用其「与 query 最相关记忆的最大余弦」作偏置强度
+        # （更语义驱动、更贴合 D5 的源偏置语义；未进 top-k 的源不偏置，避免噪声放大）
+        source_conf = {}
+        top_k = max(1, min(3, len(sources)))
+        for agent in sources[:top_k]:
+            mems = self.pool.by_owner(agent)
+            if not mems:
+                continue
+            cos = []
+            for m in mems:
+                if m.embedding is None:
+                    continue
+                a = np.asarray(m.embedding, np.float32)
+                denom = np.linalg.norm(a) * np.linalg.norm(query_emb) + 1e-12
+                cos.append(float(a.dot(query_emb) / denom))
+            if cos:
+                source_conf[agent] = float(max(cos))  # 该源最相关记忆的匹配度
+
+        # B. 打分（α·item先验 + β·源置信度；MLP 训练后融合条件化）
         self.scorer.set_query(query_emb)
+        self.scorer.set_source_conf(source_conf)
         scored = [(m, self.scorer.score(m, qctx)) for m in cand]
 
         # C. 配额 + D. 驱逐
