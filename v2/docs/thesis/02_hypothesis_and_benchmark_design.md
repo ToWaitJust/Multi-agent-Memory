@@ -12,8 +12,8 @@
 - **Goal**：把"多智能体/跨智能体记忆共享调度"凝成可证伪假设，并设计一套**能被顶会认可**的专用合成 benchmark，使"调度质量"从端到端任务成功率中解耦、独立度量。
 - **Success**：① 主假设+子假设每一条都带可观测证伪条件；② benchmark 能在真实任务壳上程序化生成 GT；③ 完整基线梯度可复现（含 LEGOMem / RCR-Router）；④ 审稿人无法用"纯玩具/无锚点/无基线"毙掉。
 - **Scope（研究什么）**：语义层**记忆调度决策**——从哪些源、给多少预算、按什么顺序、注入哪个 agent；跨 agent / 跨会话共享池。
-- **Scope（明确不研究什么）**：① 通信协议/消息传递拓扑（与调度正交，仅作边界）；② 端到端任务 SOTA（本 benchmark 只 claim 调度质量层）；③ 单 agent 长对话记忆的检索能力本身（用 LoCoMo 作保底对照，非主攻）。
-- **Constraints**：真实锚点 = OfficeBench（被 LEGOMem 用过，审稿零认知成本）+ AgentScope 作执行壳，**框架可改、不被原生机制束缚**；允许合成调度评测层；暂无对标→自建 benchmark 为差异化贡献；embedding 用真实 DashScope text-embedding-v4（落盘缓存）；本地 git，不推 github。
+- **Scope（明确不研究什么）**：① 通信协议/消息传递拓扑（与调度正交，仅作边界）；② 端到端任务 SOTA（本 benchmark 只 claim 调度质量层）；③ 单 agent 长对话记忆的检索能力本身（用 LoCoMo 作保底对照，非主攻）；④ **上下文共享/隔离边界的划分与 A2A 治理**（作为给定前置条件，非被优化对象；v1.1 修订，理由见文末）。
+- **Constraints**：真实锚点 = DeepSeek `dsh-superagent-prototype`（MIT，真实多智能体系统骨架，见 §4.2）+ **框架可改、不被原生机制束缚**；允许合成调度评测层；暂无对标→自建 benchmark 为差异化贡献；embedding 用真实 DashScope text-embedding-v4（落盘缓存）；本地 git，不推 github。**上下文边界 / A2A 为给定前置条件，不研究**（见文末 v1.1 修订）。
 - **Deliverable**：本文件（设计）+ 后续 `03_implementation_plan.md`（实现）+ `04_experiments.md`（消融）。
 
 ---
@@ -75,7 +75,7 @@
 ## 3. 课题定位与 Scope 边界（拍板落档）
 
 - **主轴 claim**：直接冲「多智能体 / 跨智能体」记忆共享调度；「跨会话 / 跨时间」作保底叙事（LoCoMo 保底对照）。
-- **框架约束**：真实锚点 = OfficeBench + AgentScope 作执行壳；**框架可改、不被原生 memory/communication 机制束缚**（涂总拍板："框架可以我们修改，不一定完全被束缚在里面"）→ 我们的贡献是叠加在壳之上的**记忆调度中间件（Memory Scheduler）**，接管"选源/打分/配额/驱逐"决策，而非用框架自带记忆。
+- **框架约束**：真实锚点 = `dsh-superagent-prototype`（真实多智能体系统骨架，v1.1 修订）；**框架可改、不被原生机制束缚**（涂总拍板："框架可以我们修改，不一定完全被束缚在里面"）→ 我们的贡献是叠加在壳之上的**记忆调度中间件（Memory Scheduler）**，接管"选源/打分/配额/驱逐"决策，而非用框架自带记忆/会话管理。
 - **通信**：暂轻带，不把通信协议当贡献点。
 - **合成框架**：允许；暂无对标→自建 benchmark 是差异化贡献。
 
@@ -86,11 +86,14 @@
 ### 4.1 总思路：真实任务壳 + 合成调度评测层
 **核心套路（RCR-Router / LEGOMEM 已验证的可信范式）**：不造"全新多智能体世界"，而是复用已发表、审稿人熟悉的任务基准作"壳"，在其上**叠加一层可程序化生成 GT 的"记忆调度评测层"**。这样 task 是真实的（审稿人零信任成本），而"调度质量"是可精确度量的（程序化 GT）。
 
-### 4.2 真实任务锚点（A 方案 + 框架可改）
-- **OfficeBench**（VERIFIED，被 LEGOMem 用作评测 harness）：300 个办公自动化任务（148 训练/152 测试），任务成功率由环境 API 验证 → 作**多 agent 工作流载体**。
-- **执行壳 = AgentScope**（本工程已有）：承载多 agent 角色与任务分解。
-- **框架可改声明（关键）**：AgentScope 仅提供 agent 运行时与任务执行；**记忆的存取、选源、打分、配额、驱逐全部由我们的 Memory Scheduler 接管**，不依赖 AgentScope 原生 memory / 消息机制。评测时统一替换"记忆模块"为我们的 Scheduler，保证公平对照。
-- **补充锚点（可选，增强通用性）**：HotPotQA / MuSiQue 多跳 QA 作"记忆检索约束"载体（RCR-Router 用过），证明调度机制不绑定 OfficeBench 一种任务形态。
+### 4.2 真实任务锚点（v1.1 修订：Super-agent 原型 + 框架可改）
+> 2026-11-05 涂总拍板采纳：原「OfficeBench + AgentScope」已替换。理由与替换清单见文末 v1.1 修订节。
+
+- **锚点 = DeepSeek `dsh-superagent-prototype`**（2026-10-31，MIT，VERIFIED 一手全文 + 仓库 docs）：真实多智能体系统骨架——常驻 Router + 上下文隔离的多个 Worker、事件驱动、Thread/Ticket/Subscription 全持久化于 SQLite。选它的理由：① 它本身就是**真实多 agent 系统**，Worker 上下文天然隔离、记忆必须跨 Worker 选择性注入，正是本课题的物理场景；② 官方设计文章 8.1 亲自点名「跨月长程记忆是主要瓶颈」「全局记忆问题未解前 Router 切分权衡始终存在」、8.3 点名上下文边界与 A2A，立题背书硬；③ MIT 可改、事件流结构化、可程序化生成 GT；④ 避开 OfficeBench 原版 Docker + py3.10 + intercode(Linux) 与本机 py3.13/Windows 不匹配。
+- **框架可改声明（关键）**：只借用其**系统骨架与事件语义**，不用它的 agent 能力、也不评 coding 质量；**记忆的存取、选源、打分、配额、驱逐全部由我们的 Memory Scheduler 接管**。评测时所有基线走同一个"记忆后端插槽"，只替换插槽实现 → 公平对照。
+- **★ 三层映射（GT 构造的生命线，必须显式落档）**：`Trigger → MemoryItem`（事件/结论/历史 QA 作记忆条目）、`Thread → GraphNode`（topic 节点）、`Subscription / Correlation → GraphEdge`（typed 边，强度静态）、`Ticket 所属 Worker → owner_agent`（配额载体）。没有这层映射，GT 的「相关源集合」无从定义——继承旧工程"先验证因果链"纪律。
+- **可信度缓解（原型 ≠ 产品的风险）**：Super-agent 是 research prototype、非官方产品、部分设计未实现 → **可信度不靠框架名气**，仍靠 §6 三支柱：真实系统结构 + 程序化 GT + 完整基线（复现 LEGOMem / RCR-Router）；论文 Scope 明确「评调度质量层，不评端到端 coding 能力」。
+- **补充锚点（可选）**：HotPotQA / MuSiQue 多跳 QA 作"记忆检索约束"载体（RCR-Router 用过），证明机制不绑定单一系统形态。
 
 ### 4.3 合成调度评测层（解耦的核心）
 - **共享记忆池（Shared Memory Pool）**：把任务涉及的全部候选记忆块（observation / 子任务结论 / 历史 QA）放入一个池；每条记忆标注 `owner_agent`、`type`、`timestamp`、`importance`、`privacy_flag`、`dependencies`（依赖哪些其他记忆/子任务）。
@@ -103,7 +106,7 @@
 - **抽样人工校验**：随机抽取 10–20% 实例，人工核对 GT 合理性，报告一致率（防"程序化但错的 GT"）。
 - **规模**：目标 ≥ 1000 调度决策实例（跨多任务 / 多 agent 配置），保证统计功效（继承"单对话会骗人，结论须全量/大样本重验" §1-3）。
 
-### 4.5 实验场景（5 类，覆盖梯度与薄弱环）
+### 4.5 实验场景（6 类，覆盖梯度与薄弱环）
 | 场景 | 构造要点 | 主攻假设 | 备注 |
 |---|---|---|---|
 | single_hop | 单跳、单源即可作答 | H1 基线 | `[旧实证]` 最强场景（0.4565） |
@@ -111,6 +114,7 @@
 | temporal | 强时序依赖，旧时间维零贡献需重验 | H1 | 验证"自适应时间"而非原生 time 维 |
 | budget_pressure | 预算 30%–100% 梯度 | H3/H4 | 压力驱逐主战场 |
 | privacy（可选） | 含 shareable/private 标注 | 扩展 | 与 MAGPIE 相邻，作差异化补充 |
+| **long_horizon**（v1.1 新增） | 跨月时间跨度 + 陈旧/冲突/淘汰三类干扰；GT = 当前 query 真正依赖的记忆子集（程序化） | **H5 / H3**（挂现有假设，**不新增假设**） | 涂总拍板采纳；沿用现有指标族（recall@K/MRR/nDCG + 已有 `eviction_correctness`），**不新增指标族**；时间跨度写死上限，不做成新研究线 |
 
 ### 4.6 指标体系（继承评估三原则 §1-1）
 - **主指标（调度质量）**：`recall@K`（K≈|relevant|）、`MRR`、`nDCG`；报 `ceiling = min(1, K/|relevant|)`。
@@ -165,14 +169,14 @@
 ### 6.1 四支柱（每条对应可执行动作）
 | 支柱 | 可执行落地 | 对应本设计 |
 |---|---|---|
-| ① 真实任务锚点 | 复用 OfficeBench + AgentScope 壳 | §4.2 |
+| ① 真实任务锚点 | 复用 `dsh-superagent-prototype` 真实多智能体系统骨架（MIT）+ 三层映射；可信度靠结构/GT/基线，不靠框架名气 | §4.2 |
 | ② GT 透明可验证 | 程序化最优分配 + 10–20% 人工校验 | §4.4 |
 | ③ 完整基线 | 复现 LEGOMem + RCR-Router，梯度 8 类 | §4.7 |
 | ④ Scope 明确 | 只 claim 调度质量层，不 claim 端到端 SOTA | §0 Scope / §2 创新界定 |
 
 ### 6.2 红线（踩中任意一条 = 不被认可，本设计全程规避）
-- ✗ 纯玩具合成 task（我们用 OfficeBench 真实任务）
-- ✗ 无真实锚点（有 OfficeBench + AgentScope）
+- ✗ 纯玩具合成 task（我们用 Super-agent 原型的真实事件流 / Trigger-Thread-Ticket 结构）
+- ✗ 无真实锚点（有 `dsh-superagent-prototype` 真实多智能体系统骨架）
 - ✗ 无完整基线（复现 LEGOMem / RCR-Router）
 - ✗ GT 不可验证（程序化 + 抽样校验）
 - ✗ 一锅端 claim（只 claim 调度质量层）
@@ -202,11 +206,23 @@
 
 ## 8. 下一步里程碑（实现路线，待拍板后展开）
 
-1. **M1 框架改造**：AgentScope 壳 + 接管记忆模块，验证 OfficeBench 任务可跑（不接调度，先通管道）。
+1. **M1 框架改造**：Super-agent 原型接管 + 三层映射（`event_loader`），验证 Trigger→Thread→Ticket 事件流可跑（不接调度，先通管道）。
 2. **M2 调度中间件**：实现 Scheduler（选源/打分/配额/驱逐），接 DashScope embedding 落盘缓存。
-3. **M3 GT 生成器**：程序化最优分配 + 抽样人工校验，≥1000 实例。
+3. **M3 GT 生成器**：程序化最优分配 + 抽样人工校验，≥1000 实例（含 `long_horizon` 场景分支）。
 4. **M4 基线复现**：LEGOMem / RCR-Router 复现 + 梯度 8 类。
-5. **M5 全量消融**：5 场景 × 假设 H1–H5，配对 bootstrap，种子三跑留档。
+5. **M5 全量消融**：6 场景 × 假设 H1–H5，配对 bootstrap，种子三跑留档。
 6. **M6 可信度审计**：audit-bot 终审 + 论文草稿。
+
+---
+
+## v1.1 修订（2026-11-05，涂总拍板）
+
+> 本节覆盖前文所有与之冲突的条款；前文保留作为决策历史。来源：`04_superagent_investigation.md` Part C6 + HANDOFF 2026-11-05。
+
+- **决策 1（采纳）**：真实锚点由 `OfficeBench + AgentScope` 换为 **`dsh-superagent-prototype`**（真实多智能体系统骨架）。**换壳不换核**：主 claim、主指标族、自变量族、H0–H5、8 类基线、三支柱可信度框架**全部不变**；故 §0 Constraints、§3 框架约束、§4.2、§6.1①、§6.2 红线、§8 M1 中的 OfficeBench/AgentScope 表述均以 §4.2（v1.1）为准。
+- **决策 2（采纳，带硬边界）**：新增第 6 个场景 `long_horizon`（跨月长程记忆）。约束：① 只加 1 个场景；② **挂 H5/H3 之下，不新增假设**；③ **沿用现有指标族，不新增指标族**；④ 时间跨度写死上限；⑤ §8 M5 的「5 场景」据此改为「6 场景」。理由：官方 8.1 点名此为主要瓶颈，与我们已知的「选源可达性是主天花板」同向。
+- **决策 3（建议 Kill，待涂总最终拍板）**：「上下文边界划分 / A2A 隔离实例间共享」**不纳入研究内容**。理由：① 属访问控制/授权治理，非调度质量，且项目历史红线「不把访问边界当贡献点」、旧工程 D-084 已做过 `enforce_access_boundary`；② 会引入新自变量（边界划分）+ 新指标族（越界率/泄露率）+ 新 claim，使课题从 1 个变 2 个；③ 核心 H1–H5 证据链未闭环时开第二战场 = scope creep。**处置**：`owner_agent`/`privacy_flag` 降级为**给定前置条件**，置于硬约束过滤（§5.6）；论文 Scope 写「本研究假设共享边界已由系统给定」，Discussion 引官方 8.3 作 Future Work。
+- **聚焦度判据（本次新增，供后续所有取舍用）**：一个课题是否宽泛，不看模块数，看是否「**一个可证伪主 claim + 一个主指标族 + 一个自变量族**」；凡引入新自变量/新指标族/新 claim 的，即另开课题。按此判据：决策 1 = 0 新增、决策 2 = 0 新增（仅自变量取值域扩展）、决策 3 = 各 +1（故建议 Kill）。
+- **§0 Scope「明确不研究什么」新增第 ④ 条**：上下文共享/隔离边界的划分与 A2A 治理（作为给定前置条件，非被优化对象；详见决策 3）。
 
 > 下一步请涂总确认：是否按此结构进入 M1–M2 实现规划（出 `03_implementation_plan.md`），或先对某条假设/场景做调整。

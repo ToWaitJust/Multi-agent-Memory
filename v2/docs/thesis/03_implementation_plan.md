@@ -12,8 +12,8 @@
 
 ```
                         ┌──────────────────────────────────────────┐
-   多 agent 工作流         │  AgentScope（执行壳，任务载体，不改任务逻辑）│
-   (OfficeBench 任务)  →  │  ┌────────────────────────────────────┐  │
+   多 agent 工作流         │ dsh-superagent-prototype（真实壳：Router+Worker）│
+   (Trigger/Thread/Ticket)→ │  ┌────────────────────────────────────┐  │
                         │  │ 记忆后端插槽 (Memory Backend Slot)   │  │  ← 接管点
                         │  │   由 MemoryScheduler 提供             │  │
                         │  └───────────────┬────────────────────┘  │
@@ -31,7 +31,7 @@
           (图入边+语义)  (α·LLM+β·MLP)  (位置/预算感知)  (可学习优先级)  (reward ±1)
 ```
 
-**关键设计（框架可改落档）**：AgentScope 只提供 agent 运行时与任务执行；**记忆的存取/选源/打分/配额/驱逐全部由 MemoryScheduler 接管**。评测时所有基线走**同一个"记忆后端插槽"**，只替换插槽实现（我们的 Scheduler / Full-Context / RAG / LEGOMem…），保证公平对照。
+**关键设计（框架可改落档，v1.1 修订）**：`dsh-superagent-prototype` 只提供**真实多智能体系统骨架与事件语义**（Router / Worker / Thread / Ticket / Subscription）；不评它的 agent 能力或 coding 质量。**记忆的存取/选源/打分/配额/驱逐全部由 MemoryScheduler 接管**。评测时所有基线走**同一个"记忆后端插槽"**，只替换插槽实现（我们的 Scheduler / Full-Context / RAG / LEGOMem…），保证公平对照。
 
 ---
 
@@ -52,8 +52,8 @@ v2/src/
     config.py           # 常量（α/β/λ/μ/seed/tier…）
   harness/              # benchmark 评测（真实壳 + 合成调度层）
     __init__.py
-    agentscope_shell.py # AgentScope 接管适配器（记忆后端插槽）
-    officebench_loader.py
+    superagent_shell.py # Super-agent 原型接管适配器（记忆后端插槽）
+    event_loader.py     # Trigger/Thread/Ticket → 记忆条目的三层映射（GT 生命线）
     pool_builder.py     # 共享池构造（标注 owner/type/ts/importance/privacy/deps）
     gt_generator.py     # 程序化最优分配 GT + 抽样校验
     metrics.py          # recall@K/MRR/nDCG/budget_util/eviction_corr/token_cost
@@ -159,12 +159,14 @@ class MemoryScheduler:
         self.feedback_loop.update(decision, reward)
 ```
 
-### AgentScope 接管（agentscope_shell.py）
+### Super-agent 原型接管（superagent_shell.py，v1.1 修订）
 ```python
 class SchedulerMemoryAdapter:
-    # 实现 AgentScope memory 后端接口，内部调用 scheduler.schedule(qctx)
+    # 挂在 Worker Session 的上下文组装处，内部调用 scheduler.schedule(qctx)
     # 统一插槽：基线只需替换 adapter 实现，评测逻辑不变 → 公平对照
+    # 上游 event_loader 先完成三层映射，adapter 只消费 MemoryItem/GraphNode/GraphEdge
 ```
+**三层映射（GT 构造生命线）**：`Trigger → MemoryItem`、`Thread → GraphNode`、`Subscription / Correlation → GraphEdge`、`Ticket 所属 Worker → owner_agent`。**必须先落地映射再生成 GT**，否则「相关源集合」无从定义（继承"先验证因果链"纪律）。
 
 ---
 
@@ -182,12 +184,13 @@ class SchedulerMemoryAdapter:
 | `coordinator.py` | `scheduler/coordinator.py` | 四阶段 pipeline + diagnostics 落盘 |
 | `plugins/algorithms/*` | 按需复刻到 `scheduler/` | 作为算法插件的起点 |
 | `vector_index.py` + embedding | `infra/` | DashScope 落盘缓存 + faiss；范围内精确余弦 |
+| `dsh-superagent-prototype` 领域对象（v1.1 新增） | `harness/event_loader.py` → `scheduler/models.py` | Trigger→MemoryItem、Thread→GraphNode、Subscription/Correlation→GraphEdge、Ticket 所属 Worker→owner_agent |
 
 ---
 
 ## 6. Benchmark Harness（真实壳 + 合成调度评测层）
 
-- **agentscope_shell**：OfficeBench 300 任务（148 训练/152 测试）经 AgentScope 跑成多 agent 工作流；记忆后端插槽统一替换。
+- **superagent_shell + event_loader**：读取 `dsh-superagent-prototype` 的 Trigger/Thread/Ticket 领域对象（其持久化在 SQLite），经三层映射生成共享记忆池；记忆后端插槽统一替换。**不跑其 Docker 环境、不评 coding 能力**。
 - **pool_builder**：从任务 DAG 抽取候选记忆块，标注 `owner_agent/type/timestamp/importance/privacy_flag/dependencies`。
 - **gt_generator**：程序化生成"最优分配" = 覆盖子任务全部依赖 ∩ 不超预算 ∩ 排除冲突/隐私项；随机抽 10–20% 人工校验一致率。
 - **metrics**：
@@ -229,8 +232,8 @@ class SchedulerMemoryAdapter:
 ### M1 · 框架改造（管道先通）
 - **T1.1** `infra/`：embedding 落盘缓存 + faiss + `rng.fork_rng`。
   - 验收：缓存命中生效；`fork_rng` 下 n=20 两次**逐位一致**。
-- **T1.2** `agentscope_shell` 记忆后端插槽 + 接管适配器。
-  - 验收：OfficeBench 任务在 Full-Context（空调度）下跑通无报错。
+- **T1.2** `superagent_shell` 记忆后端插槽 + `event_loader` 三层映射。
+  - 验收：Super-agent 原型在 Full-Context（空调度）下跑通 Trigger→Thread→Ticket 事件流，且三层映射可复现、无报错。
 - **T1.3** `models` + `shared_pool`（1 实体池 + N 视图）。
   - 验收：`owner_agent` 倒排正确；池与视图一致性。
 
@@ -256,7 +259,7 @@ class SchedulerMemoryAdapter:
 | 风险 | 缓解 |
 |---|---|
 | 接口与 archive 对不上 | 以机制为准逐步复刻，先跑通再对齐签名 |
-| AgentScope 版本 API 变化 | 隔离适配层，只依赖稳定接口 |
+| Super-agent 原型版本/API 变化、TS 与 Python 跨语言 | 只读其 SQLite 领域对象 + 隔离适配层，不依赖运行时 API；三层映射单独可测 |
 | DashScope 限流 | 落盘缓存 + 重试 + 批量 |
 | 复现不出旧工作点 | 停在 M2 门禁，排查种子/阈值/评估口径，不进入新机制 |
 | 打分可学习性不成立 | H1 主假设可能被证伪 → 退回"图+多源配额"实证结论（旧工程已验），保底叙事 |
@@ -265,6 +268,20 @@ class SchedulerMemoryAdapter:
 
 ## 11. 下一步
 
-- 按 §9 起手 **M1**（先 `infra` + 包骨架 → AgentScope 接管 → 共享池），每完成一个 T 立即更新 `HANDOFF.md` 并本地 commit。
+- 按 §9 起手 **M1**（先 `infra` + 包骨架 → **Super-agent 原型接管 + 三层映射** → 共享池），每完成一个 T 立即更新 `HANDOFF.md` 并本地 commit。
 - 每阶段跑通即验证对应验收项，不堆叠未验证代码。
 - M3–M6（GT 生成器 / 基线复现 / 全量消融 / 可信度审计）在 M2 门禁通过后展开为 `04_experiments.md`。
+
+---
+
+## v1.1 修订（2026-11-05，涂总拍板执行）
+
+> 覆盖前文冲突条款；前文保留作决策历史。依据：`02_hypothesis_and_benchmark_design.md` v1.1 修订 + `04_superagent_investigation.md` Part C。
+
+- **锚点替换（决策 1 采纳）**：`OfficeBench + AgentScope` → **`dsh-superagent-prototype`**（MIT 真实多智能体系统骨架）。§1 架构图、§2 包结构（`agentscope_shell.py`/`officebench_loader.py` → `superagent_shell.py`/`event_loader.py`）、§4 接管段、§6 harness、§9 T1.2、§10 风险表、§11 起手路径的旧表述均以本节为准。**换壳不换核**：主 claim / 主指标族 / 自变量族 / H0–H5 / 8 类基线不变。
+- **接入方式（工程事实）**：原型是 TypeScript/Node，我们 Python。方案 = **只读其 SQLite 持久化领域对象**（Trigger/Thread/Ticket/Subscription）+ 提供「记忆后端插槽」适配层，**不要求跑它的 Docker/Node 环境**。此方案为设计决策，T1.2 验收时须实测验证。
+- **三层映射（GT 构造生命线）**：`Trigger → MemoryItem`、`Thread → GraphNode`、`Subscription/Correlation → GraphEdge`、`Ticket 所属 Worker → owner_agent`。`event_loader.py` 必须先落地并单测这层映射，再谈 GT。
+- **第 6 场景 `long_horizon`（决策 2 采纳，带硬边界）**：`pool_builder.py` 增加跨月时间跨度 + 陈旧/冲突/淘汰三类干扰的构造分支；GT 仍由 `gt_generator.py` 程序化生成；**沿用现有 metrics，不新增指标族、不新增假设**（挂 H5/H3）；时间跨度写死上限。
+- **3（上下文边界 / A2A）不纳入（建议 Kill，待涂总最终拍板）**：`owner_agent`/`privacy_flag` 仅作**给定前置条件**，放在 §5.6 硬约束过滤里当前置输入，不是被优化输出；不新增越界率/泄露率指标族、不新增边界划分自变量。理由见 02 v1.1 修订（聚焦度判据：会 +1 自变量 / +1 指标族 / +1 claim）。
+- **环境事实**：AgentScope 2.0.6 仍已装在 srtp-memory，可作补充对照，但**不再是主执行壳**。
+- **可信度缓解**：原型是 research prototype、非产品 → 可信度靠「真实系统结构 + 程序化 GT + 完整基线」三支柱，不靠框架名气；论文 Scope 明确「评调度质量层，不评 coding 能力」。
