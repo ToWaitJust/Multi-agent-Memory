@@ -50,6 +50,41 @@ def minmax_norm(scores):
     return (arr - lo) / (hi - lo)
 
 
+class LambdaDual:
+    """拉格朗日对偶 λ（02 v3.0 §5.3/§5.8，参数出生证明身份 A：内生量）。
+
+    更新方程：λ_k ← clip(λ_k + η·(c_k(S) − B_k), 0, λ_max)
+    - 账本超支 → λ_k 上涨（系统在该维度收紧）；未超支 → 向 0 衰减。
+    - 数学依据 = 拉格朗日对偶梯度上升（投影到非负象限）。
+    - η = 设计常量 D（0.1）：太大震荡、太小跟踪慢，敏感性分析留论文级消融。
+    - λ 本体由求解过程实时产生，**绝不硬编码**（D-067 TIER_SPEC λ 绑架事故的解药）。
+    """
+
+    def __init__(self, dims: Tuple[str, ...] = ("token", "count"),
+                 eta: float = 0.1, lam_max: float = 10.0):
+        self.eta = eta
+        self.lam_max = lam_max
+        self.lam = {d: 0.0 for d in dims}
+
+    def update(self, usage: dict, budgets: dict) -> dict:
+        """一轮装填后按超支量更新（usage/budgets 维度对齐；缺维度跳过）。"""
+        for d, B in budgets.items():
+            if d in self.lam and B and B > 0:
+                viol = float(usage.get(d, 0.0)) - float(B)
+                self.lam[d] = float(np.clip(self.lam[d] + self.eta * viol, 0.0, self.lam_max))
+        return dict(self.lam)
+
+    def item_cost(self, tokens: int) -> float:
+        """单条记忆的有效成本 c(m) = λ_token·tokens + λ_count·1（02 §5.3 贪心分母）。"""
+        return self.lam.get("token", 0.0) * float(tokens) + self.lam.get("count", 0.0) * 1.0
+
+    def any_binding(self) -> bool:
+        return any(v > 1e-9 for v in self.lam.values())
+
+    def to_dict(self) -> dict:
+        return {"lam": dict(self.lam), "eta": self.eta, "identity": "A-内生量"}
+
+
 class Evictor:
     """可学习优先级驱逐（文献空白点）。保留高 score + 临界路径(dependencies) + 高 importance。"""
 
@@ -82,45 +117,68 @@ class Evictor:
 
 class BudgetController:
     def __init__(self, mu: float = MU_SOFT_BIAS, position_aware: bool = POSITION_AWARE,
-                 tier: str = "fast", adaptive: bool = True):
+                 tier: str = "fast", adaptive: bool = True,
+                 dual: Optional[LambdaDual] = None):
         self.mu = mu
         self.position_aware = position_aware
         self.tier = tier
         self.adaptive = adaptive
+        self.dual = dual or LambdaDual()
         self.evictor = Evictor()
 
     def allocate(self, scored_items: List[Tuple[MemoryItem, float]],
-                 budget: int, query_emb=None) -> ScheduleDecision:
+                 budget: int, query_emb=None,
+                 budgets: Optional[dict] = None) -> ScheduleDecision:
+        """budgets: 多维预算 {"token": int, "count": int}；None 时退回 {"token": budget}（向后兼容）。"""
         if not scored_items:
             return ScheduleDecision()
+        budgets = budgets or {"token": budget}
         base = [s for _, s in scored_items]
         mu = adaptive_mu(base, self.mu) if self.adaptive else self.mu
         norm = minmax_norm(base)
         soft = [b + mu * n for b, n in zip(base, norm)]
 
-        # 降序排列（按 soft）
-        order = sorted(range(len(soft)), key=lambda i: -soft[i])
+        # 装填序：λ 全 0（无账本紧）→ 纯分数降序；λ 有约束 → 性价比降序
+        # 性价比 = soft / c(m)，c(m)=λ·tokens+λ·count（02 §5.3 贪心，影子价格内生化）
+        costs = [max(self.dual.item_cost(approx_tokens(it.content)), 1e-6)
+                 for it, _ in scored_items]
+        if self.dual.any_binding():
+            order = sorted(range(len(soft)), key=lambda i: -(soft[i] / costs[i]))
+        else:
+            order = sorted(range(len(soft)), key=lambda i: -soft[i])
 
         # 位置感知：高置信放首尾，治 lost-in-the-middle
         if self.position_aware:
             order = self._position_aware(order)
 
-        # 预算约束 + 溢出驱逐
-        kept, used = [], 0
+        # 预算约束（多维）+ 溢出驱逐
+        kept, used, n_kept = [], 0, 0
         overflow = []
         for i in order:
             it = scored_items[i][0]
             cost = approx_tokens(it.content)
-            if used + cost <= budget:
+            if ("count" in budgets and n_kept >= budgets["count"]):
+                overflow.append((it, soft[i]))
+                continue
+            if used + cost <= budgets.get("token", budget):
                 kept.append(it)
                 used += cost
+                n_kept += 1
             else:
                 overflow.append((it, soft[i]))
 
         evicted_ids, evict_diag = [], {}
-        if overflow:
-            kept_extra, evicted_ids, evict_diag = self.evictor.evict(overflow, budget - used)
+        if overflow and not ("count" in budgets and n_kept >= budgets["count"]):
+            kept_extra, evicted_ids, evict_diag = self.evictor.evict(overflow, budgets.get("token", budget) - used)
             kept.extend(kept_extra)
+            n_kept += len(kept_extra)
+
+        # λ 对偶更新（02 §5.8 方程①）：用「需求量」而非「实际用量」——
+        # 账本紧的信号是"想要但装不下"（存在 overflow），实际用量 ≤ 预算时看不出紧。
+        # 需求 = 已用量 + 最高优先溢出项成本（对偶梯度的离散化）。
+        demand = {"token": used + (min(approx_tokens(it.content) for it, _ in overflow) if overflow else 0),
+                  "count": n_kept + (1 if overflow else 0)}
+        lam_now = self.dual.update(demand, budgets)
 
         score_map = {scored_items[i][0].mem_id: float(soft[i]) for i in range(len(soft))}
         dec = ScheduleDecision(
@@ -136,6 +194,10 @@ class BudgetController:
                 "budget_used": used,
                 "n_kept": len(kept),
                 "n_candidates": len(scored_items),
+                "lambda_dual": lam_now,       # 身份A：内生量，实时值强制暴露（D-067）
+                "budget_usage": {"token": used, "count": n_kept},
+                "budget_demand": demand,
+                "budgets": dict(budgets),
                 **evict_diag,
             },
         )

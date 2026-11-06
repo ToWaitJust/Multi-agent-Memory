@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import zlib
 from pathlib import Path
 from typing import List, Set
 
@@ -46,7 +47,9 @@ class MockEmbedder:
         self.seed = seed
 
     def embed_one(self, text: str) -> np.ndarray:
-        with fork_rng(abs(hash(text)) % (2 ** 32)):
+        # 稳定种子：内置 hash() 对 str 每进程加盐（PYTHONHASHSEED），跨进程不可复现
+        # —— D-066 同类事故，改 zlib.crc32（文本级稳定，D-066 播种纪律）
+        with fork_rng(zlib.crc32(text.encode("utf-8"))):
             return np.random.randn(self.dim).astype(np.float32)
 
     def embed(self, texts):
