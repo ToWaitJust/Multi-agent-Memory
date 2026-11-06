@@ -22,6 +22,7 @@ from scheduler.graph import MemoryGraph  # noqa: E402
 from scheduler.source_selector import SourceSelector  # noqa: E402
 from scheduler.scorer import HybridScorer  # noqa: E402
 from scheduler.budget import BudgetController  # noqa: E402
+from scheduler.conflict import mine_conflict_groups, conflict_stale_ids  # noqa: E402
 from infra.cost_probe import CostProbe  # noqa: E402
 
 
@@ -29,13 +30,17 @@ class MemoryScheduler:
     def __init__(self, pool: SharedMemoryPool, graph: MemoryGraph, embedder,
                  scorer: Optional[HybridScorer] = None,
                  selector: Optional[SourceSelector] = None,
-                 budget: Optional[BudgetController] = None):
+                 budget: Optional[BudgetController] = None,
+                 conflict_threshold: Optional[float] = None):
+        """conflict_threshold: None=关闭冲突感知（向后兼容）；float=启用 H4 硬规则
+        （同 owner 内容余弦≥阈值成组，组内新鲜优先硬过滤，02 v3.0 §5.5）。"""
         self.pool = pool
         self.graph = graph
         self.embedder = embedder
         self.scorer = scorer or HybridScorer()
         self.selector = selector or SourceSelector(graph)
         self.budget = budget or BudgetController()
+        self.conflict_threshold = conflict_threshold
         self.cost_probe = CostProbe("scheduler")
 
     def schedule(self, qctx: QueryContext) -> ScheduleDecision:
@@ -52,6 +57,18 @@ class MemoryScheduler:
 
         # 硬约束过滤（决策3：privacy 是给定前置条件，不过滤打分）
         cand = [m for m in cand if not m.privacy_flag]
+
+        # 冲突组硬过滤（H4，02 v3.0 §5.5）：组内旧版本打分前即出局——
+        # 语义不可分的新旧对，旧版不可能胜出，提前滤掉省 L1 打分成本
+        conflict_diag = {}
+        if self.conflict_threshold is not None and len(cand) >= 2:
+            groups, conflict_diag = mine_conflict_groups(
+                cand, threshold=self.conflict_threshold, probe=probe)
+            stale = conflict_stale_ids(groups)
+            if stale:
+                cand = [m for m in cand if m.mem_id not in stale]
+            conflict_diag["n_stale_filtered"] = len(stale)
+            conflict_diag["n_before"] = conflict_diag.get("n_pairs_checked", 0)
 
         # 源置信度：仅对 top-k 选中源，用其「与 query 最相关记忆的最大余弦」作偏置强度
         # （更语义驱动、更贴合 D5 的源偏置语义；未进 top-k 的源不偏置，避免噪声放大）
@@ -87,6 +104,8 @@ class MemoryScheduler:
             "n_candidates_after_filter": len(cand),
             "cost": probe.to_dict(),   # D-067 审计：成本账本随决策落盘
         })
+        if conflict_diag:
+            dec.diagnostics["conflict"] = conflict_diag  # 判据值+过滤量强制暴露（D-067）
         probe.stop_timer()
         return dec
 

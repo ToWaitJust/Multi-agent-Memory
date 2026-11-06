@@ -31,6 +31,7 @@ class CostProbe:
         self.l1_scored_items = 0      # L1 确定性打分（embedding 余弦次数）
         self.l2_llm_scored_items = 0  # L2 LLM 精评条目数（与 llm_calls 呼应）
         self.l3_fill_steps = 0        # L3 greedy 装填步数
+        self.conflict_checks = 0      # 冲突组挖掘的成对相似度计算次数（诚实计量，不混入 L1）
         # 时间成本
         self._t0: Optional[float] = None
         self.elapsed_ms = 0.0
@@ -61,6 +62,10 @@ class CostProbe:
     def add_fill_step(self, n: int = 1) -> None:
         self.l3_fill_steps += n
 
+    def add_conflict_checks(self, n: int = 1) -> None:
+        """冲突挖掘的成对余弦计算（独立计量，不与 L1 打分混淆）。"""
+        self.conflict_checks += n
+
     # ---- 汇总 ----
     def total_cost(self, lam: Optional[Dict[str, float]] = None) -> float:
         """拉格朗日合成成本：c = λ_llm·LLM + λ_compute·打分 + λ_time·时延。
@@ -86,5 +91,6 @@ class CostProbe:
             "l1_scored_items": self.l1_scored_items,
             "l2_llm_scored_items": self.l2_llm_scored_items,
             "l3_fill_steps": self.l3_fill_steps,
+            "conflict_checks": self.conflict_checks,
             "elapsed_ms": round(self.elapsed_ms, 2),
         }
