@@ -135,11 +135,17 @@ class Evictor:
 class BudgetController:
     def __init__(self, mu: float = MU_SOFT_BIAS, position_aware: bool = POSITION_AWARE,
                  tier: str = "fast", adaptive: bool = True,
-                 dual: Optional[LambdaDual] = None):
+                 dual: Optional[LambdaDual] = None,
+                 condense_chars: Optional[int] = None):
+        """condense_chars: 压缩披露阈值（渐进式披露 L3.5，2026-11-06）。
+        None=旧行为（装不下的长条目直接驱逐丢弃）；int=装不下的条目截断到
+        该字符数重试装填（压缩版披露，diagnostics.disclosure 如实标记）。
+        身份 D：240≈markdown 条目首行结论+2 要点；敏感性分析见 exp_compress。"""
         self.mu = mu
         self.position_aware = position_aware
         self.tier = tier
         self.adaptive = adaptive
+        self.condense_chars = condense_chars
         self.dual = dual or LambdaDual()
         self.evictor = Evictor()
 
@@ -173,21 +179,55 @@ class BudgetController:
         if self.position_aware:
             order = self._position_aware(order)
 
-        # 预算约束（多维）+ 溢出驱逐
+        # 预算约束（多维）+ 溢出驱逐 + 压缩披露（L3.5 渐进式披露）
         kept, used, n_kept = [], 0, 0
         overflow = []
-        for i in order:
-            it = scored_items[i][0]
-            cost = approx_tokens(it.content)
-            if ("count" in budgets and n_kept >= budgets["count"]):
-                overflow.append((it, soft[i]))
-                continue
-            if used + cost <= budgets.get("token", budget):
-                kept.append(it)
-                used += cost
-                n_kept += 1
-            else:
-                overflow.append((it, soft[i]))
+        disclosure: dict = {}   # mem_id -> full | condensed（如实标记披露级别）
+        B_tok = budgets.get("token", budget)
+        if self.condense_chars is not None:
+            # 两遍装填（coarse-to-fine，渐进式披露的装填层形式）：
+            # pass1 广覆盖：全部候选按压缩版成本占位（min(cost, condense)），
+            #   覆盖优先——能披露的条目数最大化；
+            # pass2 深披露：按装填序用剩余预算把条目升级回全文，
+            #   高排名项（效用高）优先恢复完整信息。
+            # 数学身份：集合覆盖的两阶段贪心——先以最低边际成本占位，
+            # 再按效用升级；披露级别如实入 diagnostics 供评估分账。
+            kept_set = set()
+            for i in order:
+                it = scored_items[i][0]
+                if ("count" in budgets and n_kept >= budgets["count"]):
+                    overflow.append((it, soft[i]))
+                    continue
+                c = min(approx_tokens(it.content), self.condense_chars)
+                if used + c <= B_tok:
+                    kept.append(it)
+                    used += c
+                    n_kept += 1
+                    kept_set.add(i)
+                    disclosure[it.mem_id] = "condensed"
+                else:
+                    overflow.append((it, soft[i]))
+            for i in [j for j in order if j in kept_set]:   # 按装填序升级
+                it = scored_items[i][0]
+                full = approx_tokens(it.content)
+                extra = full - min(full, self.condense_chars)
+                if extra > 0 and used + extra <= B_tok:
+                    used += extra
+                    disclosure[it.mem_id] = "full"
+        else:
+            for i in order:
+                it = scored_items[i][0]
+                cost = approx_tokens(it.content)
+                if ("count" in budgets and n_kept >= budgets["count"]):
+                    overflow.append((it, soft[i]))
+                    continue
+                if used + cost <= B_tok:
+                    kept.append(it)
+                    used += cost
+                    n_kept += 1
+                    disclosure[it.mem_id] = "full"
+                else:
+                    overflow.append((it, soft[i]))
 
         evicted_ids, evict_diag = [], {}
         if overflow and not ("count" in budgets and n_kept >= budgets["count"]):
@@ -220,6 +260,8 @@ class BudgetController:
                 "budget_usage": {"token": used, "count": n_kept},
                 "budget_demand": demand,
                 "budgets": dict(budgets),
+                "disclosure": disclosure,
+                "n_condensed": sum(1 for v in disclosure.values() if v == "condensed"),
                 **evict_diag,
             },
         )
