@@ -67,16 +67,33 @@ class LambdaDual:
         self.lam = {d: 0.0 for d in dims}
 
     def update(self, usage: dict, budgets: dict) -> dict:
-        """一轮装填后按超支量更新（usage/budgets 维度对齐；缺维度跳过）。"""
+        """一轮装填后按超支量更新（usage/budgets 维度对齐；缺维度跳过）。
+
+        v2（2026-11-06）：viol 改**相对超支率** (usage−B)/B（无量纲）。
+        v1 用绝对差（字符数），约束数值大时（token 账 ~10³）λ 一步顶满
+        lam_max → 性价比序被 cost 量级统治，效用信号（mu/bandit/图偏置）
+        全部失效（exp_lambda_bandit 松账本轮1 0.6→轮2 0.2 崩塌实证）。
+        归一后 η 的「太大震荡、太小跟踪慢」语义才成立（量纲自洽）。"""
         for d, B in budgets.items():
             if d in self.lam and B and B > 0:
-                viol = float(usage.get(d, 0.0)) - float(B)
+                viol = (float(usage.get(d, 0.0)) - float(B)) / float(B)
                 self.lam[d] = float(np.clip(self.lam[d] + self.eta * viol, 0.0, self.lam_max))
         return dict(self.lam)
 
     def item_cost(self, tokens: int) -> float:
         """单条记忆的有效成本 c(m) = λ_token·tokens + λ_count·1（02 §5.3 贪心分母）。"""
         return self.lam.get("token", 0.0) * float(tokens) + self.lam.get("count", 0.0) * 1.0
+
+    def item_cost_share(self, tokens: int, budgets: dict) -> float:
+        """成本按**预算份额**计量（02 §5.3 数学适用前提，v2 补归一化）：
+        c̃(m) = λ_token·tokens/B_token + λ_count/B_count，使 λ·c̃ 与效用 soft
+        同尺度。λ 的意义 =「1 单位预算份额的影子价格」——只有成本无量纲化
+        后这个解释才成立（v1 未归一，λ=10 时 cost ~10⁴ 压过 soft ~2，
+        装填序退化为长度序）。"""
+        b_tok = float(budgets.get("token", 0)) or 1.0
+        b_cnt = float(budgets.get("count", 0)) or 1.0
+        return (self.lam.get("token", 0.0) * float(tokens) / b_tok
+                + self.lam.get("count", 0.0) / b_cnt)
 
     def any_binding(self) -> bool:
         return any(v > 1e-9 for v in self.lam.values())
@@ -138,12 +155,17 @@ class BudgetController:
         norm = minmax_norm(base)
         soft = [b + mu * n for b, n in zip(base, norm)]
 
-        # 装填序：λ 全 0（无账本紧）→ 纯分数降序；λ 有约束 → 性价比降序
-        # 性价比 = soft / c(m)，c(m)=λ·tokens+λ·count（02 §5.3 贪心，影子价格内生化）
-        costs = [max(self.dual.item_cost(approx_tokens(it.content)), 1e-6)
+        # 装填序：λ 全 0（无账本紧）→ 纯分数降序；λ 有约束 → 拉格朗日惩罚降序
+        # L(m) = soft(m) − λ·c̃(m)（02 §5.3 对偶松弛贪心，影子价格内生化）。
+        # v3（2026-11-06）由性价比 soft/c̃ 改线性惩罚：exp_lambda_bandit 实测
+        # 除法形式在 c̃→0（短条目）时分母趋零性价比爆炸，cost 差异（40×）碾压
+        # 效用差异（1.5×），λ>0 即退化为长度序；拉格朗日松弛的目标是
+        # max F(S) − λ(c(S)−B)，F 可分离时贪心即按 soft−λ·c̃ 排序——
+        # λ 小平滑退回质量序，λ 大渐进惩罚长条目，无除零奇点。
+        costs = [self.dual.item_cost_share(approx_tokens(it.content), budgets)
                  for it, _ in scored_items]
         if self.dual.any_binding():
-            order = sorted(range(len(soft)), key=lambda i: -(soft[i] / costs[i]))
+            order = sorted(range(len(soft)), key=lambda i: -(soft[i] - costs[i]))
         else:
             order = sorted(range(len(soft)), key=lambda i: -soft[i])
 

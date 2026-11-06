@@ -4,8 +4,8 @@
 把「顺带提及关键词」的条目（语义 rank 41/48）也划为必须披露，recall 分母虚胖，
 理论上限被压到 0.53（D-051「ground truth 过松造天花板假象」的反向实例）。
 
-升级：关键词初筛（确定性、recall 100% 保候选不漏）→ LLM necessity 复核
-（temperature=0，逐条三级标注）→ 落盘固定引用。
+升级：关键词初筛（确定性）→ LLM necessity 复核（temperature=0，逐条三级标注）
+→ 落盘固定引用。
 
 确定性来源 = 落盘（不依赖重跑复现）：生成一次后，所有实验固定引用同一份
 gt_necessity.json；prompt 全文 + 逐条原始输出落盘供人工抽查（审计纪律）。
@@ -16,6 +16,13 @@ gt_necessity.json；prompt 全文 + 逐条原始输出落盘供人工抽查（�
 - irrelevant：仅顺带提及关键词，与问题核心无关。
 - 判据优先级：内容证据 > 出现位置；同日多版本取最新口径（冲突由 H4 机制处理，
   GT 层不裁）。
+
+v2（2026-11-06）：初筛 AND → **OR**。变更实证：q2 复访衰减诊断发现 GT 候选池
+覆盖缺口——初筛为「同时含 (置信度, 准确率)」，m79（置信度评分方向纠偏）/m80
+（阈值 0.85→0.70 拍板）语义强相关却因只含「置信度」一词被漏出标注池
+（docstring 曾声称 AND 初筛「recall 100% 保候选不漏」——该承诺对 AND 不成立）。
+OR 后新增 100 条候选交 LLM 标注，已有标注增量续跑（按 (qi, idx) 去重）；
+裁决标准（三级协议、temperature=0、prompt）与 v1 完全一致，仅候选覆盖修复。
 """
 from __future__ import annotations
 
@@ -28,11 +35,26 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 
 from infra.llm import DeepSeekLLM  # noqa: E402
-from exp_real_exam import QUERIES, gt_indices, load  # noqa: E402
+from exp_real_exam import QUERIES, load  # noqa: E402
 
 OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data",
                                    "real_exam", "gt_necessity.json"))
-PROTOCOL_VERSION = "necessity-v1"
+PROTOCOL_VERSION = "necessity-v2"
+
+
+def or_candidates(items, q) -> set:
+    """v2 初筛：任一关键词命中即候选（OR）。
+
+    v1 用 AND（gt_kw 每对全含）曾漏掉语义强相关候选（q2 m79/m80 实证，
+    见模块 docstring v2 段）。OR 是候选池放宽——宽进严出，是否相关交 LLM
+    裁决，初筛只保证「相关条目不因关键词组合方式被漏」。"""
+    kws = {k for pair in q["gt_kw"] for k in pair}
+    out = set()
+    for i, it in enumerate(items):
+        c = it["content"]
+        if any(k in c for k in kws):
+            out.add(i)
+    return out
 
 SYSTEM = """你是记忆检索评测的标注员。给定一个审计型问题（query）和一条项目记忆（candidate），
 判断「要完整回答该问题，这条记忆是否必要」。
@@ -58,13 +80,13 @@ def main():
     # 已有标注 → 增量续跑（按 (qi, idx) 键去重）
     done = {}
     if os.path.isfile(OUT):
-        done = json.load(open(OUT, encoding="utf-8"))
+        done = json.load(open(OUT, encoding="utf-8")).get("verdicts", {})
         print(f"[resume] 已有 {sum(len(v) for v in done.values())} 条标注，增量续跑")
 
     llm = DeepSeekLLM()
     verdicts: dict = {}
     for qi, q in enumerate(QUERIES):
-        cand = sorted(gt_indices(items, q))
+        cand = sorted(or_candidates(items, q))
         if not cand:
             continue
         verdicts[str(qi)] = {}
