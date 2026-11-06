@@ -47,7 +47,8 @@ class MemoryScheduler:
                  use_source_bandit: bool = False,
                  use_item_bandit: bool = False,
                  item_neighbors: Optional[dict] = None,
-                 graph_bias_fn: Optional[Callable[[List[str]], dict]] = None):
+                 graph_bias_fn: Optional[Callable[[List[str]], dict]] = None,
+                 cost_probe: Optional[CostProbe] = None):
         """graph_bias_fn: 会话连续性图偏置 (anchors: List[mem_id]) -> {mem_id: bias}。
         锚 = 上一轮被使用（正奖励）的条目；其图邻居获得强度×γ 偏置——
         把「语义远但结构近」的项搬进候选前沿（02 v3.0 R2 图引导落地）。
@@ -73,7 +74,7 @@ class MemoryScheduler:
                             if use_item_bandit else None)
         self.graph_bias_fn = graph_bias_fn
         self._anchors: List[str] = []   # 会话连续性锚：最近被正奖励的条目
-        self.cost_probe = CostProbe("scheduler")
+        self.cost_probe = cost_probe or CostProbe("scheduler")
 
     # ------------------------------------------------------------------ L0
     def _l0_gate(self, query_emb: np.ndarray, qctx: QueryContext,
@@ -166,21 +167,44 @@ class MemoryScheduler:
     def _l2_refine(self, scored: List[Tuple[MemoryItem, float]],
                    qctx: QueryContext, probe: CostProbe) -> Tuple[List[Tuple[MemoryItem, float]], dict]:
         """L2 LLM 精评：只对 L1 高分小批量调外部回调，预算直接控制本层。
+
+        融合语义 = **重排序**（2026-11-06 v2，llm_refine.py 落地时定稿）：
+        L1 top-k 内按 LLM 相关性降序重排，top-k 外保持 L1 序。实现 = 把 rel
+        线性重标定到 L1 头段分数域 [min_head, max_head] + 序数决胜项
+        （i·1e-6，防并列）——序编码进分数后 L3 装填的排序才看得见。
+        零新参数：min/max 从数据读取，决胜项是排序实现的固有部分（非可调）。
+        理由：①精评的产出是 top-k 内部定序（L3 按序装填）；②不引入 L1/L2
+        融合权重 → 无黑户参数；③旧「覆盖」语义会把 rel∈[0,1] 压到 L1 分数
+        （~2-3）之下，序全乱。
+        回调可返回 (items, diag) 或 items；diag.error 存在 → 诚实降级原序。
         未注入回调 → skipped=True（诚实标注，不假装算过）。"""
         if self.llm_refine_fn is None:
             return scored, {"skipped": True, "n_candidates_sent": 0}
         batch = [m for m, _ in scored[:self.l2_topk]]
-        refined = self.llm_refine_fn(batch, qctx)
-        score_map = {m.mem_id: s for m, s in scored}
-        for mem_id, s in refined:
-            if mem_id in score_map:
-                score_map[mem_id] = float(s)  # L2 精评覆盖 L1 分数
+        out = self.llm_refine_fn(batch, qctx)
+        diag_extra: dict = {}
+        if isinstance(out, tuple) and len(out) == 2 and isinstance(out[1], dict):
+            refined, diag_extra = out
+        else:
+            refined = out
         n_calls = 1  # 批量精评按 1 次调用计（token 由回调方报或后续接）
         probe.add_llm(calls=n_calls, items=len(batch))
-        refined_set = {mid for mid, _ in refined}
-        out = [(m, score_map[m.mem_id]) for m, _ in scored]
-        return out, {"skipped": False, "n_candidates_sent": len(batch),
-                     "n_refined": len(refined_set)}
+        if not refined:
+            return scored, {"skipped": False, "n_candidates_sent": len(batch),
+                            "n_refined": 0, **diag_extra}
+        rel_map = {mid: s for mid, s in refined}
+        head = scored[:self.l2_topk]
+        tail = scored[self.l2_topk:]
+        head_vals = [s for _, s in head]
+        lo, hi = min(head_vals), max(head_vals)
+        head_sorted = sorted(head, key=lambda t: -rel_map.get(t[0].mem_id, 0.0))
+        k = len(head_sorted)
+        head_rescored = [
+            (m, lo + (hi - lo) * rel_map.get(m.mem_id, 0.0) + (k - i) * 1e-6)
+            for i, (m, _) in enumerate(head_sorted)]
+        out_scored = head_rescored + tail
+        return out_scored, {"skipped": False, "n_candidates_sent": len(batch),
+                            "n_refined": len(rel_map), **diag_extra}
 
     # ------------------------------------------------------------------ L3
     def _l3_fill(self, scored: List[Tuple[MemoryItem, float]], qctx: QueryContext,
