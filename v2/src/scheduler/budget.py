@@ -136,16 +136,20 @@ class BudgetController:
     def __init__(self, mu: float = MU_SOFT_BIAS, position_aware: bool = POSITION_AWARE,
                  tier: str = "fast", adaptive: bool = True,
                  dual: Optional[LambdaDual] = None,
-                 condense_chars: Optional[int] = None):
+                 condense_chars: Optional[int] = None,
+                 condense_rho: float = 0.5):
         """condense_chars: 压缩披露阈值（渐进式披露 L3.5，2026-11-06）。
-        None=旧行为（装不下的长条目直接驱逐丢弃）；int=装不下的条目截断到
-        该字符数重试装填（压缩版披露，diagnostics.disclosure 如实标记）。
-        身份 D：240≈markdown 条目首行结论+2 要点；敏感性分析见 exp_compress。"""
+        None=旧行为（装不下的长条目直接驱逐丢弃）；int=三形态拉格朗日贪心
+        （excluded/condensed/full，见 allocate）。
+        condense_rho: 压缩披露效用折价（condensed 效用 = ρ·full 效用）。
+        身份 D·建模假设：要点信息有部分参考价值；不调参——扫描 ρ 出
+        「覆盖-深度前沿」整体报告（exp_compress），不挑单点。"""
         self.mu = mu
         self.position_aware = position_aware
         self.tier = tier
         self.adaptive = adaptive
         self.condense_chars = condense_chars
+        self.condense_rho = condense_rho
         self.dual = dual or LambdaDual()
         self.evictor = Evictor()
 
@@ -185,35 +189,52 @@ class BudgetController:
         disclosure: dict = {}   # mem_id -> full | condensed（如实标记披露级别）
         B_tok = budgets.get("token", budget)
         if self.condense_chars is not None:
-            # 两遍装填（coarse-to-fine，渐进式披露的装填层形式）：
-            # pass1 广覆盖：全部候选按压缩版成本占位（min(cost, condense)），
-            #   覆盖优先——能披露的条目数最大化；
-            # pass2 深披露：按装填序用剩余预算把条目升级回全文，
-            #   高排名项（效用高）优先恢复完整信息。
-            # 数学身份：集合覆盖的两阶段贪心——先以最低边际成本占位，
-            # 再按效用升级；披露级别如实入 diagnostics 供评估分账。
-            kept_set = set()
+            # 三形态拉格朗日贪心（excluded / condensed / full，渐进式披露的
+            # 装填层统一形式，2026-11-06 v3）：每条记忆两个可选形态——
+            #   condensed: 成本 min(c, C)，价值 ρ·soft（占位/入口）
+            #   full:      成本 c，价值 soft；仅 condensed 已选后可升级，
+            #              升级成本 c−min(c,C)，增量价值 (1−ρ)·soft
+            # 每步取全局边际效费比 v/c 最高者装填，预算耗尽即止——
+            # 覆盖（占位便宜）与深度（升级贵但值）在同一把效费比尺下平衡，
+            # ρ 是唯一显式假设（身份 D），扫描出前沿不挑单点。
+            cc = self.condense_chars
+            rho = self.condense_rho
+            cands = []   # (ratio, i, stage, cost, value)——stage0 入口/1 升级
             for i in order:
                 it = scored_items[i][0]
+                c_full = approx_tokens(it.content)
+                c_cond = min(c_full, cc)
+                if rho > 0 and c_cond > 0:
+                    cands.append((rho * soft[i] / c_cond, i, 0, c_cond,
+                                  rho * soft[i]))
+            n_stage = {i: -1 for i in range(len(scored_items))}
+            while cands:
+                cands.sort(key=lambda t: -t[0])
+                pick = None
+                for ci, cand in enumerate(cands):
+                    if used + cand[3] <= B_tok:
+                        pick = ci
+                        break
+                if pick is None:
+                    break   # 全部候选装不下 → 预算耗尽
+                ratio, i, stage, c, v = cands.pop(pick)
                 if ("count" in budgets and n_kept >= budgets["count"]):
-                    overflow.append((it, soft[i]))
-                    continue
-                c = min(approx_tokens(it.content), self.condense_chars)
-                if used + c <= B_tok:
-                    kept.append(it)
-                    used += c
-                    n_kept += 1
-                    kept_set.add(i)
-                    disclosure[it.mem_id] = "condensed"
-                else:
-                    overflow.append((it, soft[i]))
-            for i in [j for j in order if j in kept_set]:   # 按装填序升级
+                    break
                 it = scored_items[i][0]
-                full = approx_tokens(it.content)
-                extra = full - min(full, self.condense_chars)
-                if extra > 0 and used + extra <= B_tok:
-                    used += extra
+                if stage == 0:
+                    kept.append(it)
+                    n_kept += 1
+                    disclosure[it.mem_id] = "condensed"
+                    n_stage[i] = 0
+                    c_full = approx_tokens(it.content)
+                    extra = c_full - min(c_full, cc)
+                    if extra > 0 and rho < 1.0:
+                        up_v = (1.0 - rho) * soft[i]
+                        cands.append((up_v / extra, i, 1, extra, up_v))
+                else:
                     disclosure[it.mem_id] = "full"
+                    n_stage[i] = 1
+                used += c
         else:
             for i in order:
                 it = scored_items[i][0]
