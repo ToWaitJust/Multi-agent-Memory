@@ -73,11 +73,15 @@ class DashScopeEmbedder:
             else:
                 miss_idx.append(i)
                 miss_texts.append(t)
-        if miss_texts:
-            arr = self._call_api(miss_texts)
-            for j, i in enumerate(miss_idx):
+        # DashScope 单次批量上限 10 条；内部自动分批，调用方无需关心
+        CHUNK = 10
+        for s in range(0, len(miss_texts), CHUNK):
+            chunk_texts = miss_texts[s:s + CHUNK]
+            chunk_idx = miss_idx[s:s + CHUNK]
+            arr = self._call_api(chunk_texts)
+            for j, i in enumerate(chunk_idx):
                 out[i] = arr[j]
-                np.save(self._cache_path(miss_texts[j]), arr[j])
+                np.save(self._cache_path(chunk_texts[j]), arr[j])
                 self._misses += 1
         return out
 

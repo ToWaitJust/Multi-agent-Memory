@@ -286,3 +286,22 @@ class SchedulerMemoryAdapter:
 - **3（上下文边界 / A2A）不纳入（2026-11-05 涂总确认 Kill ✅，定稿）**：`owner_agent`/`privacy_flag` 仅作**给定前置条件**，放在 §5.6 硬约束过滤里当前置输入，不是被优化输出；不新增越界率/泄露率指标族、不新增边界划分自变量。理由见 02 v1.1 修订（聚焦度判据：会 +1 自变量 / +1 指标族 / +1 claim）。
 - **环境事实**：AgentScope 2.0.6 仍已装在 srtp-memory，可作补充对照，但**不再是主执行壳**。
 - **可信度缓解**：原型是 research prototype、非产品 → 可信度靠「真实系统结构 + 程序化 GT + 完整基线」三支柱，不靠框架名气；论文 Scope 明确「评调度质量层，不评 coding 能力」。
+
+---
+
+# v2.0 影响清单（2026-11-06，依据 02 v2.0 课题重定位）
+
+> 本节只列**接口/模块级改动点**，详细算法设计（子模论证、伪代码）在 02 §5 重写时展开。前文与 02 v2.0 冲突的条款以 02 v2.0 为准。
+
+| 模块 | 改动 | 依据 |
+|---|---|---|
+| `scheduler/source_selector.py` | λ 从固定超参 → **内生量**（验证集学习 / 在线自适应）；候选池评分接入成本维度 | R5 超参内生化 |
+| `scheduler/scorer.py` | α/β 锁死条款**重审**（旧基准结论不约束新课题，新考场重标定）；预留 time 判定依据模块入口 | R3 / R5 |
+| `scheduler/coordinator.py` | 硬过滤阶段新增**冲突组裁决**（同主题异结论 → 新鲜优先硬规则，可开关）；source_conf 改造为**来源级成本闸门**（前置粗筛，不再作为加分项） | R3 / R1 |
+| `scheduler/budget.py` | 新增成本计量探针：LLM 调用次数 / token、向量计算量、时延（wall-clock），随 decision.diagnostics 落盘 | R1 子指标体系 |
+| `harness/metrics.py` | 新增主指标 **C@B**（多预算档）+ 干扰项混入率 + 冲突/新鲜度裁决正确率 + **Pareto 前沿输出**；recall/MRR/nDCG 降为辅助 | R1 |
+| `harness/pool_builder.py` | 双考场语料接入：真实项目 corpus（232 条，Zenith+ThalX）与 Super-agent 事件流并存 | R4 |
+| `harness/gt_generator.py` | GT 构造兼容真实语料（冲突组/新鲜度标注来自真实时间戳与真实回滚记录） | R4 |
+| `config.py` | 参数三级标注：L0 架构常量 / L1 数据标定（`calibration.json`）/ L2 可学习；**清除一切旧基准遗留的绑架值** | R5 |
+
+**顺序**：先 02 §5 数学形式化重写 → 再按上表逐模块改造 → 每改一个模块跑对应冒烟，不堆叠未验证代码。
