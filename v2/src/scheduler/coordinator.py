@@ -46,7 +46,12 @@ class MemoryScheduler:
                  l2_topk: int = 8,
                  use_source_bandit: bool = False,
                  use_item_bandit: bool = False,
-                 item_neighbors: Optional[dict] = None):
+                 item_neighbors: Optional[dict] = None,
+                 graph_bias_fn: Optional[Callable[[List[str]], dict]] = None):
+        """graph_bias_fn: 会话连续性图偏置 (anchors: List[mem_id]) -> {mem_id: bias}。
+        锚 = 上一轮被使用（正奖励）的条目；其图邻居获得强度×γ 偏置——
+        把「语义远但结构近」的项搬进候选前沿（02 v3.0 R2 图引导落地）。
+        None = 关闭（向后兼容）。"""
         """conflict_threshold: None=关闭冲突感知（向后兼容）；float=启用 H4 硬规则
         （同 owner 内容余弦≥阈值成组，组内新鲜优先硬过滤，02 v3.0 §5.5）。
 
@@ -66,6 +71,8 @@ class MemoryScheduler:
         self.bandit = SourceBandit() if use_source_bandit else None
         self.item_bandit = (ItemBandit(neighbors=item_neighbors)
                             if use_item_bandit else None)
+        self.graph_bias_fn = graph_bias_fn
+        self._anchors: List[str] = []   # 会话连续性锚：最近被正奖励的条目
         self.cost_probe = CostProbe("scheduler")
 
     # ------------------------------------------------------------------ L0
@@ -138,8 +145,21 @@ class MemoryScheduler:
         if self.item_bandit is not None and self.item_bandit.u:
             ib = self.item_bandit.bias_map()
             scored = [(m, s + ib.get(m.mem_id, 0.0)) for m, s in scored]
+
+        # 会话连续性图偏置（R2 图引导，02 §5.3）：锚的图邻居按边强度×γ 加分。
+        # 偏置函数自行做「图×语义合取门控」（结构近 ∧ 语义沾边才加），
+        # 防止把同天/同时序但主题无关的邻居顶进前沿（挤出效应，2026-11-06 实测）。
+        graph_diag = {}
+        if self.graph_bias_fn is not None and self._anchors:
+            gb = self.graph_bias_fn(self._anchors, query_emb)
+            if gb:
+                scored = [(m, s + gb.get(m.mem_id, 0.0)) for m, s in scored]
+                graph_diag = {"n_anchors": len(self._anchors),
+                              "n_biased": sum(1 for m, _ in scored if m.mem_id in gb),
+                              "bias_max": float(max(gb.values()))}
         scored.sort(key=lambda t: -t[1])
         self._last_conflict_diag = conflict_diag
+        self._last_graph_diag = graph_diag
         return scored
 
     # ------------------------------------------------------------------ L2
@@ -192,12 +212,25 @@ class MemoryScheduler:
         })
         if getattr(self, "_last_conflict_diag", None):
             dec.diagnostics["conflict"] = self._last_conflict_diag
+        if getattr(self, "_last_graph_diag", None):
+            dec.diagnostics["graph_bias"] = self._last_graph_diag
         if self.bandit is not None:
             dec.diagnostics["bandit"] = self.bandit.stats()
         if self.item_bandit is not None:
             dec.diagnostics["item_bandit"] = self.item_bandit.stats()
+        # 会话连续性锚（R2 图引导）：本轮 top-1 披露项即「当前工作上下文」，
+        # 下一轮图偏置以其邻居为对象。feedback() 的正奖励会覆盖之（更准）。
+        if self.graph_bias_fn is not None and dec.injected:
+            top1 = max(dec.injected, key=lambda t: t[1])[0]
+            self._anchors = [top1]
         probe.stop_timer()
         return dec
+
+    def reset_session(self) -> None:
+        """主题/任务切换时清空**短期工作上下文**（锚）。
+        bandit 效用是长期学习，跨主题保留（生命周期不同：锚=分钟级上下文，
+        u=天级累积偏好）。"""
+        self._anchors = []
 
     def feedback(self, decision: ScheduleDecision, reward) -> None:
         """bandit ±1 反馈（M3 多轮版）。
@@ -210,6 +243,10 @@ class MemoryScheduler:
                 "n_items": len(reward),
                 "mean": float(np.mean(list(reward.values()))) if reward else 0.0,
             }
+            # 会话连续性锚更新：正奖励（被使用）的条目成为下一轮图引导锚点
+            positives = [mid for mid, r in reward.items() if float(r) > 0]
+            if positives:
+                self._anchors = positives[-2:]  # 保留最近 2 个（最新工作上下文）
             if self.item_bandit is not None:
                 self.item_bandit.update({k: float(v) for k, v in reward.items()})
                 decision.diagnostics["item_bandit"] = self.item_bandit.stats()
