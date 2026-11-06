@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from typing import List, Optional
 
 import numpy as np
@@ -21,6 +22,7 @@ from scheduler.graph import MemoryGraph  # noqa: E402
 from scheduler.source_selector import SourceSelector  # noqa: E402
 from scheduler.scorer import HybridScorer  # noqa: E402
 from scheduler.budget import BudgetController  # noqa: E402
+from infra.cost_probe import CostProbe  # noqa: E402
 
 
 class MemoryScheduler:
@@ -34,11 +36,15 @@ class MemoryScheduler:
         self.scorer = scorer or HybridScorer()
         self.selector = selector or SourceSelector(graph)
         self.budget = budget or BudgetController()
+        self.cost_probe = CostProbe("scheduler")
 
     def schedule(self, qctx: QueryContext) -> ScheduleDecision:
+        probe = self.cost_probe
+        t_all = time.perf_counter()
         query_emb = np.asarray(self.embedder.embed_one(qctx.query), np.float32)
 
-        # A. 选源
+        # A. 选源（L0：图邻域 + 语义 topN，≈0 成本层）
+        probe.add_gate_lookup(1)
         sources = self.selector.select(query_emb, qctx.node_id)
 
         # 取记忆（有源则按源取，无源退回全池）
@@ -68,16 +74,20 @@ class MemoryScheduler:
         # B. 打分（α·item先验 + β·源置信度；MLP 训练后融合条件化）
         self.scorer.set_query(query_emb)
         self.scorer.set_source_conf(source_conf)
+        probe.add_scoring(len(cand))  # L1 确定性打分计量
         scored = [(m, self.scorer.score(m, qctx)) for m in cand]
 
         # C. 配额 + D. 驱逐
         dec = self.budget.allocate(scored, qctx.budget, query_emb)
+        probe.add_fill_step(len(dec.injected) + len(dec.evicted))  # L3 装填/驱逐计量
         dec.selected_sources = sources
         dec.diagnostics.update({
             "lambda": self.selector.lam,
             "n_sources": len(sources),
             "n_candidates_after_filter": len(cand),
+            "cost": probe.to_dict(),   # D-067 审计：成本账本随决策落盘
         })
+        probe.stop_timer()
         return dec
 
     def feedback(self, decision: ScheduleDecision, reward: int) -> None:
