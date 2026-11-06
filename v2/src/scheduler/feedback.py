@@ -1,27 +1,34 @@
-"""反馈 bandit 回路（占位，M3 接真实回路）。
+"""反馈 bandit 回路（M3 多轮版：源级效用学习）。
 
-reward ±1，一步更新，只调条件化维（旧实证）。当前为记录型占位，不修改权重，
-待 M3 接入真实反馈学习（RL/bandit 更新 condition_emb 或 MLP 条件分支）。
+机制（02 v3.0 §5.2/§5.8 身份B）：reward ±1 按**源（owner_agent）**聚合做 EMA，
+得到每个源的效用估计 u[s]∈[-1,1]，喂回打分层作源偏置——多轮累积效应的载体。
+E3/E4 已证：条件化/反馈是多轮累积效应，单轮评估原理上测不出（旧实证 D-048）。
+
+参数出生证明（02 §5.8 H2）：
+- eta（EMA 步长）：身份 D 设计常量（0.3，敏感性分析留论文级；γ 可学习位预留）。
+- 初始效用 u0=0：身份 D（无先验，等价"不偏不倚"）。
+- 本模块不做任何 LLM 调用，reward 由调用方给（真实系统=使用反馈，实验=GT 模拟）。
 """
 from __future__ import annotations
 
 import os
 import sys
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if os.path.join(_ROOT, "src") not in sys.path:
     sys.path.insert(0, os.path.join(_ROOT, "src"))
 
-from scheduler.models import ScheduleDecision  # noqa: E402
+from scheduler.models import MemoryItem, ScheduleDecision  # noqa: E402
 
 
 class FeedbackLoop:
+    """记录型回路（保留，向后兼容）：记录 (入选源, reward)。"""
+
     def __init__(self):
         self.history: List[Tuple[List[str], int]] = []
 
     def update(self, decision: ScheduleDecision, reward: int) -> None:
-        """记录 (入选源, reward)；真实更新在 M3。"""
         self.history.append((list(decision.selected_sources), reward))
 
     def stats(self) -> dict:
@@ -29,3 +36,92 @@ class FeedbackLoop:
             return {"n": 0}
         pos = sum(1 for _, r in self.history if r > 0)
         return {"n": len(self.history), "positive_ratio": pos / len(self.history)}
+
+
+class SourceBandit:
+    """源级效用 bandit：u[s] ← (1-eta)·u[s] + eta·r_s。
+
+    r_s = 该源本轮被披露条目的 reward 均值（±1）。
+    效用经 bias(u) = beta_fb·u 加进 source_conf（scale 同 [0,1] 偏置量级）。
+
+    ⚠️ 粒度边界（2026-11-06 链路实测确立，与 E6#4 source_conf 教训同构）：
+    源级偏置对**同 owner 内部排序零杠杆**（同源内 score = p·常数）——
+    它只能重排跨源顺序。GT 与干扰项同源的场景（真实语料实测如此），
+    源级反馈动不了 recall@K；此时必须用 ItemBandit（条目级）。
+    """
+
+    def __init__(self, eta: float = 0.3, beta_fb: float = 0.2):
+        self.eta = eta              # 身份 D
+        self.beta_fb = beta_fb      # 身份 D（反馈偏置强度，γ 可学习位预留）
+        self.u: Dict[str, float] = {}
+        self.n_updates = 0
+        self.history: List[Dict] = []
+
+    def update(self, rewards_by_source: Dict[str, float]) -> None:
+        """rewards_by_source: {owner: 本轮该源披露条目的 reward 均值}。"""
+        for s, r in rewards_by_source.items():
+            old = self.u.get(s, 0.0)
+            self.u[s] = (1 - self.eta) * old + self.eta * float(r)
+            self.history.append({"owner": s, "r": float(r), "u": self.u[s]})
+        self.n_updates += 1
+
+    def bias_map(self) -> Dict[str, float]:
+        """喂回打分层：{owner: beta_fb·u}，与 source_conf 同尺度相加。"""
+        return {s: self.beta_fb * u for s, u in self.u.items()}
+
+    def stats(self) -> dict:
+        return {"n_updates": self.n_updates, "n_sources": len(self.u),
+                "u_top": max(self.u.items(), key=lambda kv: kv[1]) if self.u else None}
+
+
+class ItemBandit:
+    """条目级效用 bandit：u[m] ← (1-eta)·u[m] + eta·r_m，bias = beta_fb·u 直接加分。
+
+    依据：偏置的粒度必须与要改变的决策粒度一致（源级对同源内部零杠杆，
+    见 SourceBandit 粒度边界注记）。多轮累积效应的正确载体：
+    「被证明有用的记忆，下次更容易被披露」。
+
+    奖励泛化（credit assignment by similarity，2026-11-06 新增）：
+    纯利用反馈只能奖励**已披露**条目——没进 top-K 的 GT 项永远拿不到 +1、
+    永远爬不上来（探索-利用缺口，链路实测确立）。泛化机制：条目 m 拿到
+    奖励 r 时，按 embedding 近邻把折扣信用传给 top-nbr 个邻居：
+        u[n] ← (1-eta)·u[n] + eta·r·cos(n,m)·prop
+    语义相似的 GT 项随被命中邻居一起升值——这就是「可学习路由=泛化」的
+    最小实现，也调用方无需额外披露成本（探索成本为 0）。
+    neighbors: {mem_id: [(nbr_id, cos), ...]}（调用方预计算，None=关闭泛化）。
+    """
+
+    def __init__(self, eta: float = 0.3, beta_fb: float = 0.3,
+                 neighbors: Optional[Dict[str, List[Tuple[str, float]]]] = None,
+                 n_nbr: int = 5, prop: float = 0.5):
+        self.eta = eta              # 身份 D
+        self.beta_fb = beta_fb      # 身份 D（γ 可学习位预留；直接加分不缩放）
+        self.neighbors = neighbors  # 泛化图（身份 C：由真实 embedding 标定）
+        self.n_nbr = n_nbr          # 身份 D
+        self.prop = prop            # 身份 D（信用折扣）
+        self.u: Dict[str, float] = {}
+        self.n_updates = 0
+
+    def update(self, rewards: Dict[str, float]) -> None:
+        """rewards: {mem_id: reward}。直接更新 + 近邻信用传播。"""
+        for mid, r in rewards.items():
+            old = self.u.get(mid, 0.0)
+            self.u[mid] = (1 - self.eta) * old + self.eta * float(r)
+            # 泛化：信用按相似度折扣传给近邻（只传正奖励，负奖励不外溢）
+            if self.neighbors and float(r) > 0:
+                for nbr, cosv in self.neighbors.get(mid, [])[: self.n_nbr]:
+                    g = float(r) * float(cosv) * self.prop
+                    if g <= 0:
+                        continue
+                    old_n = self.u.get(nbr, 0.0)
+                    self.u[nbr] = (1 - self.eta) * old_n + self.eta * g
+        self.n_updates += 1
+
+    def bias_map(self) -> Dict[str, float]:
+        return {m: self.beta_fb * u for m, u in self.u.items()}
+
+    def stats(self) -> dict:
+        top = max(self.u.items(), key=lambda kv: kv[1]) if self.u else None
+        return {"n_updates": self.n_updates, "n_items": len(self.u),
+                "u_max": top[1] if top else 0.0,
+                "generalized": self.neighbors is not None}

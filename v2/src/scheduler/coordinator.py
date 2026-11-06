@@ -31,6 +31,7 @@ from scheduler.source_selector import SourceSelector  # noqa: E402
 from scheduler.scorer import HybridScorer  # noqa: E402
 from scheduler.budget import BudgetController  # noqa: E402
 from scheduler.conflict import mine_conflict_groups, conflict_stale_ids  # noqa: E402
+from scheduler.feedback import SourceBandit, ItemBandit  # noqa: E402
 from infra.cost_probe import CostProbe  # noqa: E402
 
 
@@ -42,7 +43,10 @@ class MemoryScheduler:
                  conflict_threshold: Optional[float] = None,
                  llm_refine_fn: Optional[Callable[[List[MemoryItem], QueryContext],
                                                   List[Tuple[str, float]]]] = None,
-                 l2_topk: int = 8):
+                 l2_topk: int = 8,
+                 use_source_bandit: bool = False,
+                 use_item_bandit: bool = False,
+                 item_neighbors: Optional[dict] = None):
         """conflict_threshold: None=关闭冲突感知（向后兼容）；float=启用 H4 硬规则
         （同 owner 内容余弦≥阈值成组，组内新鲜优先硬过滤，02 v3.0 §5.5）。
 
@@ -59,6 +63,9 @@ class MemoryScheduler:
         self.conflict_threshold = conflict_threshold
         self.llm_refine_fn = llm_refine_fn
         self.l2_topk = l2_topk
+        self.bandit = SourceBandit() if use_source_bandit else None
+        self.item_bandit = (ItemBandit(neighbors=item_neighbors)
+                            if use_item_bandit else None)
         self.cost_probe = CostProbe("scheduler")
 
     # ------------------------------------------------------------------ L0
@@ -89,26 +96,48 @@ class MemoryScheduler:
             cdiag["n_stale_filtered"] = len(stale)
             conflict_diag = cdiag
 
-        # source_conf：top-k 源内逐条余弦取最大（每次余弦都记 L1 打分成本）
+        # source_conf：
+        # - 有源：top-k 选中源内逐条余弦取最大（每次余弦记 L1 打分，诚实计量）
+        # - 无源（回退全池）：pass-1 先验 → 每 owner 取成员最大 prior
+        #   （给 bandit 偏置造落点；多轮反馈回路在此生效，02 §5.2）
         source_conf = {}
-        top_k = max(1, min(3, len(sources)))
-        for agent in sources[:top_k]:
-            mems = self.pool.by_owner(agent)
-            cos = []
-            for m in mems:
-                if m.embedding is None:
-                    continue
-                a = np.asarray(m.embedding, np.float32)
-                denom = np.linalg.norm(a) * np.linalg.norm(query_emb) + 1e-12
-                cos.append(float(a.dot(query_emb) / denom))
-                probe.add_scoring(1)  # 诚实计量：这是逐条余弦，不是查表
-            if cos:
-                source_conf[agent] = float(max(cos))
+        if sources:
+            top_k = max(1, min(3, len(sources)))
+            for agent in sources[:top_k]:
+                mems = self.pool.by_owner(agent)
+                cos = []
+                for m in mems:
+                    if m.embedding is None:
+                        continue
+                    a = np.asarray(m.embedding, np.float32)
+                    denom = np.linalg.norm(a) * np.linalg.norm(query_emb) + 1e-12
+                    cos.append(float(a.dot(query_emb) / denom))
+                    probe.add_scoring(1)  # 诚实计量：这是逐条余弦，不是查表
+                if cos:
+                    source_conf[agent] = float(max(cos))
+        else:
+            priors = [self.scorer.llm_prior_fn(m, qctx, query_emb) for m in cand]
+            probe.add_scoring(len(cand))
+            for m, p in zip(cand, priors):
+                if p > source_conf.get(m.owner_agent, -1e9):
+                    source_conf[m.owner_agent] = float(p)
+
+        # bandit 源效用偏置（多轮累积，02 §5.2）：加在 source_conf 上同尺度
+        if self.bandit is not None and self.bandit.u:
+            bias = self.bandit.bias_map()
+            for s in source_conf:
+                source_conf[s] = float(np.clip(source_conf[s] + bias.get(s, 0.0), -1.0, 1.5))
 
         self.scorer.set_query(query_emb)
         self.scorer.set_source_conf(source_conf)
         probe.add_scoring(len(cand))
         scored = [(m, self.scorer.score(m, qctx)) for m in cand]
+
+        # 条目级 bandit 偏置（多轮累积的正确载体，02 §5.2）：
+        # 直接加分不缩放（源级是乘 prior 的，同源内部零杠杆——粒度边界见 feedback.py）
+        if self.item_bandit is not None and self.item_bandit.u:
+            ib = self.item_bandit.bias_map()
+            scored = [(m, s + ib.get(m.mem_id, 0.0)) for m, s in scored]
         scored.sort(key=lambda t: -t[1])
         self._last_conflict_diag = conflict_diag
         return scored
@@ -163,11 +192,36 @@ class MemoryScheduler:
         })
         if getattr(self, "_last_conflict_diag", None):
             dec.diagnostics["conflict"] = self._last_conflict_diag
+        if self.bandit is not None:
+            dec.diagnostics["bandit"] = self.bandit.stats()
+        if self.item_bandit is not None:
+            dec.diagnostics["item_bandit"] = self.item_bandit.stats()
         probe.stop_timer()
         return dec
 
-    def feedback(self, decision: ScheduleDecision, reward: int) -> None:
-        """bandit ±1 一步更新（占位：仅条件化维；M3 接真实反馈回路）。
-        当前诚实标记：反馈回路在 M3 实现，此处仅记录到 diagnostics 供审计。
+    def feedback(self, decision: ScheduleDecision, reward) -> None:
+        """bandit ±1 反馈（M3 多轮版）。
+
+        reward: int（全决策单一 reward，旧行为兼容）或
+                dict {mem_id: ±1}（逐条 reward → 按源聚合 EMA 更新 SourceBandit）。
         """
-        decision.diagnostics["feedback_reward"] = reward
+        if isinstance(reward, dict):
+            decision.diagnostics["feedback_reward"] = {
+                "n_items": len(reward),
+                "mean": float(np.mean(list(reward.values()))) if reward else 0.0,
+            }
+            if self.item_bandit is not None:
+                self.item_bandit.update({k: float(v) for k, v in reward.items()})
+                decision.diagnostics["item_bandit"] = self.item_bandit.stats()
+            if self.bandit is not None:
+                by_source: Dict[str, List[float]] = {}
+                id2item = {m.mem_id: m for m in self.pool.all_items()}
+                for mid, r in reward.items():
+                    it = id2item.get(mid)
+                    if it is not None:
+                        by_source.setdefault(it.owner_agent, []).append(float(r))
+                agg = {s: float(np.mean(rs)) for s, rs in by_source.items()}
+                self.bandit.update(agg)
+                decision.diagnostics["bandit"] = self.bandit.stats()
+        else:
+            decision.diagnostics["feedback_reward"] = reward
