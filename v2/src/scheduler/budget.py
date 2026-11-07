@@ -155,8 +155,12 @@ class BudgetController:
 
     def allocate(self, scored_items: List[Tuple[MemoryItem, float]],
                  budget: int, query_emb=None,
-                 budgets: Optional[dict] = None) -> ScheduleDecision:
-        """budgets: 多维预算 {"token": int, "count": int}；None 时退回 {"token": budget}（向后兼容）。"""
+                 budgets: Optional[dict] = None,
+                 force_full: Optional[set] = None) -> ScheduleDecision:
+        """budgets: 多维预算 {"token": int, "count": int}；None 时退回 {"token": budget}（向后兼容）。
+        force_full: 强制全文披露的 mem_id 集合（E7 多轮渐进式披露：上一轮
+        压缩占位被使用过的条目，本轮由考场侧传入按需展开——把单轮版的
+        ρ 先验折价换成跨轮后验证据，02 §8 M8）。"""
         if not scored_items:
             return ScheduleDecision()
         budgets = budgets or {"token": budget}
@@ -199,10 +203,17 @@ class BudgetController:
             # ρ 是唯一显式假设（身份 D），扫描出前沿不挑单点。
             cc = self.condense_chars
             rho = self.condense_rho
+            force = force_full or set()
             cands = []   # (ratio, i, stage, cost, value)——stage0 入口/1 升级
             for i in order:
                 it = scored_items[i][0]
                 c_full = approx_tokens(it.content)
+                if it.mem_id in force:
+                    # 强制全文（跨轮展开证据已判 full 值得）：按 full 成本计价，
+                    # 无 ρ 折价、无升级候选——形态决策已被后验证据替代
+                    if c_full > 0:
+                        cands.append((soft[i] / c_full, i, 2, c_full, soft[i]))
+                    continue
                 c_cond = min(c_full, cc)
                 if rho > 0 and c_cond > 0:
                     cands.append((rho * soft[i] / c_cond, i, 0, c_cond,
@@ -231,6 +242,11 @@ class BudgetController:
                     if extra > 0 and rho < 1.0:
                         up_v = (1.0 - rho) * soft[i]
                         cands.append((up_v / extra, i, 1, extra, up_v))
+                elif stage == 2:
+                    kept.append(it)
+                    n_kept += 1
+                    disclosure[it.mem_id] = "full"
+                    n_stage[i] = 1
                 else:
                     disclosure[it.mem_id] = "full"
                     n_stage[i] = 1

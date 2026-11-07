@@ -214,14 +214,18 @@ class MemoryScheduler:
 
     # ------------------------------------------------------------------ L3
     def _l3_fill(self, scored: List[Tuple[MemoryItem, float]], qctx: QueryContext,
-                 query_emb: np.ndarray, probe: CostProbe) -> ScheduleDecision:
-        """L3 greedy 装填 + 驱逐：λ 对偶性价比装填（budget.LambdaDual）。"""
-        dec = self.budget.allocate(scored, qctx.budget, query_emb)
+                 query_emb: np.ndarray, probe: CostProbe,
+                 force_full: Optional[set] = None) -> ScheduleDecision:
+        """L3 greedy 装填 + 驱逐：λ 对偶性价比装填（budget.LambdaDual）。
+        force_full: 强制全文披露集合（E7 跨轮展开，02 §8 M8）。"""
+        dec = self.budget.allocate(scored, qctx.budget, query_emb,
+                                   force_full=force_full)
         probe.add_fill_step(len(dec.injected) + len(dec.evicted))
         return dec
 
     # ------------------------------------------------------------------ 编排
-    def schedule(self, qctx: QueryContext) -> ScheduleDecision:
+    def schedule(self, qctx: QueryContext,
+                 force_full_ids: Optional[set] = None) -> ScheduleDecision:
         probe = self.cost_probe
         t_all = time.perf_counter()
         query_emb = np.asarray(self.embedder.embed_one(qctx.query), np.float32)
@@ -230,7 +234,8 @@ class MemoryScheduler:
         sources, l0_diag = self._l0_gate(query_emb, qctx, probe)
         scored = self._l1_score(sources, query_emb, qctx, probe)
         scored, l2_diag = self._l2_refine(scored, qctx, probe)
-        dec = self._l3_fill(scored, qctx, query_emb, probe)
+        dec = self._l3_fill(scored, qctx, query_emb, probe,
+                            force_full=force_full_ids)
 
         dec.selected_sources = sources
         dec.diagnostics.update({
