@@ -153,24 +153,27 @@ def helpful_gt(nec: dict, qi: int) -> set:
 
 
 def run_session(items, vecs, arm: str, rounds, ks, nec, gate_tau: float = None):
-    """一个会话：R 轮调度+反馈。arm ∈ static/bandit/graph/both/gate。
+    """一个会话：R 轮调度+反馈。arm ∈ static/bandit/graph/both/gate/both_gate。
 
     gate 臂 = bandit + 语义门控（02 §5.6 机制发现④修法）：item_bandit 开、
-    gate_tau=gate_tau——信用只在 cos(当前查询, 来源查询)≥tau 的同域生效。"""
+    gate_tau=gate_tau——信用只在 cos(当前查询, 来源查询)≥tau 的同域生效。
+    both_gate 臂（2026-11-07 组合臂）= graph 偏置 + 门控 bandit——
+    验证泄漏修法与 graph 主结果可叠加（exp_gate_comb）。"""
     pool = SharedMemoryPool()
     mems = to_memory_items(items)
     for m, v in zip(mems, vecs):
         m.embedding = v
     pool.add_batch(mems)
-    use_bandit = arm in ("bandit", "both", "gate")
-    use_graph = arm in ("graph", "both")
+    use_bandit = arm in ("bandit", "both", "gate", "both_gate")
+    use_graph = arm in ("graph", "both", "both_gate")
+    gated = arm in ("gate", "both_gate")
     nbrs = build_neighbors(mems) if use_bandit else None
     adj = build_graph_edges(items, mems, vecs) if use_graph else None
     sched = MemoryScheduler(pool, MemoryGraph([], []), DashScopeEmbedder(),
                             budget=BudgetController(dual=LambdaDual(eta=0.0)),
                             use_source_bandit=use_bandit, use_item_bandit=use_bandit,
                             item_neighbors=nbrs,
-                            item_gate_tau=gate_tau if arm == "gate" else None,
+                            item_gate_tau=gate_tau if gated else None,
                             graph_bias_fn=make_graph_bias_fn(adj, mems) if use_graph else None)
     recalls, helps = [], []
     prev_qi = None
