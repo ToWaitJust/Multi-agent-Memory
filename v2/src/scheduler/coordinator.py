@@ -47,6 +47,7 @@ class MemoryScheduler:
                  use_source_bandit: bool = False,
                  use_item_bandit: bool = False,
                  item_neighbors: Optional[dict] = None,
+                 item_gate_tau: Optional[float] = None,
                  graph_bias_fn: Optional[Callable[[List[str]], dict]] = None,
                  cost_probe: Optional[CostProbe] = None):
         """graph_bias_fn: 会话连续性图偏置 (anchors: List[mem_id]) -> {mem_id: bias}。
@@ -70,10 +71,12 @@ class MemoryScheduler:
         self.llm_refine_fn = llm_refine_fn
         self.l2_topk = l2_topk
         self.bandit = SourceBandit() if use_source_bandit else None
-        self.item_bandit = (ItemBandit(neighbors=item_neighbors)
+        self.item_bandit = (ItemBandit(neighbors=item_neighbors,
+                                       gate_tau=item_gate_tau)
                             if use_item_bandit else None)
         self.graph_bias_fn = graph_bias_fn
         self._anchors: List[str] = []   # 会话连续性锚：最近被正奖励的条目
+        self._last_query_emb = None     # 本轮查询锚（bandit 来源锚门控用）
         self.cost_probe = cost_probe or CostProbe("scheduler")
 
     # ------------------------------------------------------------------ L0
@@ -143,8 +146,11 @@ class MemoryScheduler:
 
         # 条目级 bandit 偏置（多轮累积的正确载体，02 §5.2）：
         # 直接加分不缩放（源级是乘 prior 的，同源内部零杠杆——粒度边界见 feedback.py）
+        # 语义门控（02 §5.6，机制发现④修法）：gate_tau 开启时信用只在
+        # cos(当前查询, 来源查询)≥tau 的同域内生效——上一主题攒的信用
+        # 不再越权抬升无关主题的条目（跨主题泄漏修复）。
         if self.item_bandit is not None and self.item_bandit.u:
-            ib = self.item_bandit.bias_map()
+            ib = self.item_bandit.bias_map(query_anchor=query_emb)
             scored = [(m, s + ib.get(m.mem_id, 0.0)) for m, s in scored]
 
         # 会话连续性图偏置（R2 图引导，02 §5.3）：锚的图邻居按边强度×γ 加分。
@@ -219,6 +225,7 @@ class MemoryScheduler:
         probe = self.cost_probe
         t_all = time.perf_counter()
         query_emb = np.asarray(self.embedder.embed_one(qctx.query), np.float32)
+        self._last_query_emb = query_emb   # 查询锚：bandit 来源锚门控（02 §5.6）
 
         sources, l0_diag = self._l0_gate(query_emb, qctx, probe)
         scored = self._l1_score(sources, query_emb, qctx, probe)
@@ -272,7 +279,8 @@ class MemoryScheduler:
             if positives:
                 self._anchors = positives[-2:]  # 保留最近 2 个（最新工作上下文）
             if self.item_bandit is not None:
-                self.item_bandit.update({k: float(v) for k, v in reward.items()})
+                self.item_bandit.update({k: float(v) for k, v in reward.items()},
+                                        anchor=self._last_query_emb)
                 decision.diagnostics["item_bandit"] = self.item_bandit.stats()
             if self.bandit is not None:
                 by_source: Dict[str, List[float]] = {}

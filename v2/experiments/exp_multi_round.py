@@ -152,14 +152,17 @@ def helpful_gt(nec: dict, qi: int) -> set:
             if v.get("verdict") == "helpful"}
 
 
-def run_session(items, vecs, arm: str, rounds, ks, nec):
-    """一个会话：R 轮调度+反馈。arm ∈ static/bandit/graph/both。"""
+def run_session(items, vecs, arm: str, rounds, ks, nec, gate_tau: float = None):
+    """一个会话：R 轮调度+反馈。arm ∈ static/bandit/graph/both/gate。
+
+    gate 臂 = bandit + 语义门控（02 §5.6 机制发现④修法）：item_bandit 开、
+    gate_tau=gate_tau——信用只在 cos(当前查询, 来源查询)≥tau 的同域生效。"""
     pool = SharedMemoryPool()
     mems = to_memory_items(items)
     for m, v in zip(mems, vecs):
         m.embedding = v
     pool.add_batch(mems)
-    use_bandit = arm in ("bandit", "both")
+    use_bandit = arm in ("bandit", "both", "gate")
     use_graph = arm in ("graph", "both")
     nbrs = build_neighbors(mems) if use_bandit else None
     adj = build_graph_edges(items, mems, vecs) if use_graph else None
@@ -167,6 +170,7 @@ def run_session(items, vecs, arm: str, rounds, ks, nec):
                             budget=BudgetController(dual=LambdaDual(eta=0.0)),
                             use_source_bandit=use_bandit, use_item_bandit=use_bandit,
                             item_neighbors=nbrs,
+                            item_gate_tau=gate_tau if arm == "gate" else None,
                             graph_bias_fn=make_graph_bias_fn(adj, mems) if use_graph else None)
     recalls, helps = [], []
     prev_qi = None
