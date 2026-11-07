@@ -11,12 +11,14 @@
 「压缩版是否保留回答该问题所需的核心信息」（二值 retain，t=0 可复现）。
 判定的参照系 = 问题 + 全文（知道原文有什么，才能判断丢了什么）。
 
-变体集（5，2026-11-07 增补 qaw240）：
+变体集（7，2026-11-07 增补 qaw240/480 + llm_sum240）：
 - trunc240 / trunc480：头部截断（压缩披露 v1/v2 用的朴素形式）；
 - struct240 / struct480：condense_markdown 结构化抽取（行打分）；
-- qaw240：condense_queryaware **query 感知压缩**（行 embedding × 查询向量
-  余弦选行）。增补依据：evidence-v3 首轮实测 trunc240=0.194 / struct240=0.139
+- qaw240 / qaw480：condense_queryaware **query 感知压缩**（行 embedding ×
+  查询向量余弦选行）。增补依据：trunc240=0.194 / struct240=0.139
   ——query 无关压缩全灭，压缩器的「关键」必须以查询为参照（行级检索）。
+- llm_sum240：**LLM 摘要压缩**（离线 gen_summaries.py 生成，sha1 落盘缓存，
+  在线零成本）——E7 负结果后唯一活路，预期 retain>0.9。
 
 产出 gt_evidence.json 被诚实口径 C@B 引用：
 - disclosure=condensed 的条目，命中判定改为 evidence.retain；
@@ -27,6 +29,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -59,6 +62,19 @@ def _v_qaw(content, qv, max_chars, emb):
     return condense_queryaware(content, qv, emb, max_chars)
 
 
+def _v_llmsum(content, qv, max_chars, emb):
+    _sums = os.path.abspath(os.path.join(_HERE, "..", "..", "data",
+                                         "real_corpus", "summaries.json"))
+    key = hashlib.sha1(content.encode("utf-8")).hexdigest()[:16]
+    cache = _v_llmsum.cache
+    if not cache:
+        _v_llmsum.cache = cache = json.load(open(_sums, encoding="utf-8"))
+    return (cache.get(key) or content[:max_chars])[:max_chars]
+
+
+_v_llmsum.cache = {}
+
+
 # 变体注册表：name -> (fn(content, qv, max_chars, emb), max_chars)
 VARIANTS = {
     "trunc240": (lambda c, q, m, e: _v_trunc(c, q, m), 240),
@@ -67,6 +83,7 @@ VARIANTS = {
     "struct480": (lambda c, q, m, e: _v_struct(c, q, m), 480),
     "qaw240": (lambda c, q, m, e: _v_qaw(c, q, m, e), 240),
     "qaw480": (lambda c, q, m, e: _v_qaw(c, q, m, e), 480),
+    "llm_sum240": (lambda c, q, m, e: _v_llmsum(c, q, m, e), 240),
 }
 
 SYSTEM = """你是记忆压缩评测的判定员。给定：一个审计型问题、一条项目记忆的全文、

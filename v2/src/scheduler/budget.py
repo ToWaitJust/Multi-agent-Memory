@@ -137,18 +137,23 @@ class BudgetController:
                  tier: str = "fast", adaptive: bool = True,
                  dual: Optional[LambdaDual] = None,
                  condense_chars: Optional[int] = None,
+                 condense_fn=None,
                  condense_rho: float = 0.5):
         """condense_chars: 压缩披露阈值（渐进式披露 L3.5，2026-11-06）。
         None=旧行为（装不下的长条目直接驱逐丢弃）；int=三形态拉格朗日贪心
         （excluded/condensed/full，见 allocate）。
         condense_rho: 压缩披露效用折价（condensed 效用 = ρ·full 效用）。
         身份 D·建模假设：要点信息有部分参考价值；不调参——扫描 ρ 出
-        「覆盖-深度前沿」整体报告（exp_compress），不挑单点。"""
+        「覆盖-深度前沿」整体报告（exp_compress），不挑单点。
+        condense_fn: 自定义压缩器 (content) -> condensed_text（2026-11-07，
+        E7-v2 LLM 摘要缓存钩子）。None = 头部截断 content[:condense_chars]。
+        摘要版占位成本 = 摘要实际长度（不是 cc 封顶）——升级成本随之修正。"""
         self.mu = mu
         self.position_aware = position_aware
         self.tier = tier
         self.adaptive = adaptive
         self.condense_chars = condense_chars
+        self.condense_fn = condense_fn
         self.condense_rho = condense_rho
         self.dual = dual or LambdaDual()
         self.evictor = Evictor()
@@ -214,7 +219,11 @@ class BudgetController:
                     if c_full > 0:
                         cands.append((soft[i] / c_full, i, 2, c_full, soft[i]))
                     continue
-                c_cond = min(c_full, cc)
+                if self.condense_fn is not None:
+                    # 自定义压缩器（E7-v2 LLM 摘要缓存）：占位成本 = 摘要实际长度
+                    c_cond = approx_tokens(self.condense_fn(it.content))
+                else:
+                    c_cond = min(c_full, cc)
                 if rho > 0 and c_cond > 0:
                     cands.append((rho * soft[i] / c_cond, i, 0, c_cond,
                                   rho * soft[i]))
@@ -238,7 +247,10 @@ class BudgetController:
                     disclosure[it.mem_id] = "condensed"
                     n_stage[i] = 0
                     c_full = approx_tokens(it.content)
-                    extra = c_full - min(c_full, cc)
+                    c_cond0 = (approx_tokens(self.condense_fn(it.content))
+                               if self.condense_fn is not None
+                               else min(c_full, cc))
+                    extra = c_full - c_cond0
                     if extra > 0 and rho < 1.0:
                         up_v = (1.0 - rho) * soft[i]
                         cands.append((up_v / extra, i, 1, extra, up_v))

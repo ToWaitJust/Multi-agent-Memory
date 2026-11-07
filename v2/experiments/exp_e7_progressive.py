@@ -69,10 +69,21 @@ def run_e7_session(items, vecs, nec, evid, rounds, ks, mode: str):
     pool.add_batch(mems)
     adj = build_graph_edges(items, mems, vecs)
     use_graph = True
+    condense_fn = None
+    if mode == "e7sum":
+        # LLM 摘要占位（离线缓存 sha1(content)->摘要，在线零 LLM 成本）：
+        # 缓存 miss 退回头部截断（诚实降级）
+        import hashlib
+        _p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
+                                          "data", "real_corpus", "summaries.json"))
+        _scache = json.load(open(_p, encoding="utf-8"))
+        condense_fn = lambda c: _scache.get(  # noqa: E731
+            hashlib.sha1(c.encode("utf-8")).hexdigest()[:16]) or c[:CC]
     sched = MemoryScheduler(pool, MemoryGraph([], []), DashScopeEmbedder(),
                             budget=BudgetController(dual=LambdaDual(eta=0.0),
                                                     condense_chars=(None if mode in ("static", "oracle")
-                                                                   else CC)),
+                                                                   else CC),
+                                                    condense_fn=condense_fn),
                             graph_bias_fn=make_graph_bias_fn(adj, mems) if use_graph else None)
     rf, rd, re_, toks, expands = [], [], [], 0, 0
     expanded: set = set()   # 已展开（E7 跨轮累积：展开过的不再回退）
@@ -88,12 +99,12 @@ def run_e7_session(items, vecs, nec, evid, rounds, ks, mode: str):
         q = QUERIES[qi]
         qctx = QueryContext(query=q["q"], agent_role="worker-0",
                             task_stage="e7", budget=BUDGET_TOKENS)
-        force = set(expanded) if mode == "e7" else None
+        force = set(expanded) if mode in ("e7", "e7sum") else None
         dec = sched.schedule(qctx, force_full_ids=force)
         disclosure = dec.diagnostics.get("disclosure", {})
         injected = [mid for mid, _ in dec.injected]
         toks += int(dec.diagnostics.get("budget_usage", {}).get("token", 0))
-        if mode == "e7":
+        if mode in ("e7", "e7sum"):
             expands += sum(1 for mid in injected
                            if disclosure.get(mid) == "full" and mid in force)
         idx = {int(mid[1:]) for mid in injected}
@@ -116,7 +127,7 @@ def run_e7_session(items, vecs, nec, evid, rounds, ks, mode: str):
         for mid in injected:
             if int(mid[1:]) in gt and disclosure.get(mid) == "condensed":
                 used_evidence.add(mid)
-        if mode == "e7":
+        if mode in ("e7", "e7sum"):
             expanded |= used_evidence
     return rf, rd, re_, toks, expands
 
@@ -137,7 +148,7 @@ def main():
     rng = np.random.default_rng(2026)
     perms = [rng.permutation(themes) for _ in range(S_SEEDS)]
 
-    arms = ("static", "cond_fixed", "e7")
+    arms = ("static", "cond_fixed", "e7", "e7sum")
     for BT in (4000, 3000, 2500, 2000, 1500):
         globals()["BUDGET_TOKENS"] = BT
         agg = {a: {"rf": [], "rd": [], "re": [], "tok": 0, "exp": 0} for a in arms}
