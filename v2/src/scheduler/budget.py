@@ -215,9 +215,23 @@ class BudgetController:
                 c_full = approx_tokens(it.content)
                 if it.mem_id in force:
                     # 强制全文（跨轮展开证据已判 full 值得）：按 full 成本计价，
-                    # 无 ρ 折价、无升级候选——形态决策已被后验证据替代
+                    # 无 ρ 折价——形态决策已被后验证据替代。
+                    # E7-long 修复（2026-11-07）：同时保留 condensed 入口候选
+                    # 作兜底席位——长文档场景 full（≈4400 tok）常装不进剩余
+                    # 预算，原实现 force 条目只给 full 候选 → full 装不进时
+                    # 「既没全文又没占位」双输（诊断 r2 m9=None 实锤）。兜底
+                    # 占位后预算有余仍可走 stage1 升级为 full，与三形态贪心
+                    # 自洽。
                     if c_full > 0:
                         cands.append((soft[i] / c_full, i, 2, c_full, soft[i]))
+                        if rho > 0:
+                            if self.condense_fn is not None:
+                                c_cond = approx_tokens(self.condense_fn(it.content))
+                            else:
+                                c_cond = min(c_full, cc)
+                            if c_cond > 0:
+                                cands.append((rho * soft[i] / c_cond, i, 0,
+                                              c_cond, rho * soft[i]))
                     continue
                 if self.condense_fn is not None:
                     # 自定义压缩器（E7-v2 LLM 摘要缓存）：占位成本 = 摘要实际长度
