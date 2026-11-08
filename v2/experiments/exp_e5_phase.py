@@ -157,7 +157,7 @@ def main():
         train_keys = [(j, p) for (j, p) in keys if j != held]
         # 5 种子集成（方差削减；fork_rng 纪律：种子=fold 派生，可复现）
         mlp_out_sum = {(j, p): np.zeros(n, np.float64) for (j, p) in keys}
-        for s in range(5):
+        for s in range(3):
             with fork_rng(DEFAULT_MLP_SEED + held * 10 + s):
                 model = CondMLPType()
                 opt = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-3)
@@ -182,7 +182,7 @@ def main():
             type_block = np.stack([type_onehot(i, cls) for i in rows_l])
             cond_block_full = np.concatenate([conds[conds_l], type_block], axis=1)
             pw = torch.tensor(3.0)
-            for _ in range(200):
+            for _ in range(150):
                 opt.zero_grad()
                 xp = torch.as_tensor(np.concatenate(
                     [X[rows_l], cond_block_full], axis=1))
@@ -201,7 +201,7 @@ def main():
                     np.concatenate([X, np.tile(cv, (n, 1)), tblock], axis=1)))).numpy()
             mlp_out_sum[(j, p)] += m
         # 集成平均
-        mlp_out = {k: (v / 5).astype(np.float32) for k, v in mlp_out_sum.items()}
+        mlp_out = {k: (v / 3).astype(np.float32) for k, v in mlp_out_sum.items()}
         # β 全局学习（分阶段 β 已证伪：训练格最优 β 在留出格过拟合，0.464→0.426）
         betas = np.arange(0, 1.001, 0.05)
         best_beta, best_j = 0.0, -1.0
@@ -235,6 +235,8 @@ def main():
             order = np.argsort(-s)[:K]
             vals.append(jacc([pool[t] for t in order], sel[(j, p)]))
         train_self.append(float(np.mean(vals)))
+        print(f"[fold {held + 1}/{len(pools)}] β={best_beta:.2f} "
+              f"train_self={train_self[-1]:.3f}", flush=True)
     jac_learned = {k: jacc(learned_pred[k], sel[k]) for k in keys}
     print(f"[β 可学习] 各折学到的 β：{[round(v, 2) for v in beta_learned.values()]}")
     print(f"  [训练格自检] {np.mean(train_self):.4f}（对照留出，防过拟合判读）")

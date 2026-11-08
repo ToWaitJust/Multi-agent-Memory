@@ -76,38 +76,45 @@ def build_prompt(items, existing, seed: int) -> str:
             + "请设计 5 条新考题（JSON 数组）。")
 
 
-def stage_queries(items) -> list:
-    """6 轮 × 5 条生成 30 条新题；每轮把已生成考题喂回去防重叠。"""
-    if os.path.isfile(OUT_Q):
-        payload = json.load(open(OUT_Q, encoding="utf-8"))
-        if len(payload.get("queries", [])) >= ROUNDS * PER_ROUND:
-            print(f"[queries] 已有 {len(payload['queries'])} 条，跳过")
-            return payload["queries"]
+def stage_queries(items, target: int = None) -> list:
+    """生成新题至 target（含已生成的）；每轮把已生成考题喂回去防重叠。
+    第二批（E5-phase 扩容）：target=80，round seed 续号。"""
+    payload = json.load(open(OUT_Q, encoding="utf-8")) if os.path.isfile(OUT_Q) else {"queries": []}
+    all_new = payload.get("queries", [])
+    if target is None:
+        target = ROUNDS * PER_ROUND
+    if len(all_new) >= target:
+        print(f"[queries] 已有 {len(all_new)} 条 ≥ 目标 {target}，跳过")
+        return all_new
     llm = DeepSeekLLM()
     existing = list(QUERIES) + load_queries_ext()
-    all_new = payload["queries"] if os.path.isfile(OUT_Q) else []
-    for rnd in range(ROUNDS):
-        if len(all_new) >= (rnd + 1) * PER_ROUND:
-            continue
+    rnd = (max((q.get("round", -1) for q in all_new), default=-1)) + 1
+    while len(all_new) < target:
         prompt = build_prompt(items, existing + all_new, SEED + rnd)
         out = llm.chat_json(SYSTEM_Q, prompt, max_tokens=1600)
         arr = out if isinstance(out, list) else out.get("queries", [])
         got = []
+        seen_q = {q["q"] for q in all_new} | {qd["q"] for qd in existing}
         for q in arr:
             if not isinstance(q, dict) or "q" not in q or "gt_kw" not in q:
                 continue
+            qt = str(q["q"]).strip()
+            if qt in seen_q:  # 撞车题当场剔除（首批曾漏过 4 题，教训）
+                continue
+            seen_q.add(qt)
             got.append({
-                "q": str(q["q"]).strip(),
+                "q": qt,
                 "gt_kw": [[str(a), str(b)] for a, b in q["gt_kw"][:3]],
                 "source_hint": str(q.get("project", "Zenith")),
                 "why": str(q.get("why", ""))[:60],
                 "round": rnd,
             })
         all_new.extend(got[:PER_ROUND])
+        rnd += 1
         json.dump({"protocol": "gen-queries-big-v1", "seed": SEED,
                    "llm_stats": llm.stats(), "queries": all_new},
                   open(OUT_Q, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-        print(f"[queries] round {rnd}: +{len(got[:PER_ROUND])} → 共 {len(all_new)}/30",
+        print(f"[queries] round {rnd - 1}: +{len(got[:PER_ROUND])} → 共 {len(all_new)}/{target}",
               flush=True)
     return all_new
 
@@ -221,10 +228,11 @@ def build_all_queries() -> list:
 
 def main():
     stage = sys.argv[1] if len(sys.argv) > 1 else "all"
+    total = int(sys.argv[sys.argv.index("--total") + 1]) if "--total" in sys.argv else None
     items, _, _ = load()
     all_queries = build_all_queries()
     if stage in ("queries", "all"):
-        new = stage_queries(items)
+        new = stage_queries(items, target=total)
         all_queries = build_all_queries()
         print(f"[queries] 全量考题 {len(all_queries)} 条")
     if stage in ("scores", "all"):
