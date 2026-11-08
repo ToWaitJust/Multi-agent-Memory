@@ -42,6 +42,29 @@ BASE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "re
 TOPK = os.path.join(BASE, "cond_conflict_topk.json")
 SCORES = os.path.join(BASE, "cond_llm_scores.json")
 ROLE_EMB_CACHE = os.path.join(BASE, "role_emb_cache.json")
+BIG_Q = os.path.join(BASE, "queries_big.json")
+
+
+def build_exam_queries():
+    """全量考题构造 + 去重（big 内部撞车的后现题剔除，防 LOQO 泄漏）。
+
+    j 对齐契约：diag_cond_conflict 跑时 j0-9 = QUERIES(5)+ext(5)；
+    gen_queries_big 的 select 阶段 j10+k = big[k]。此处重建同序。
+    返回 (allq_text[j], kept_j_set)。
+    """
+    raw = list(exp_real_exam.QUERIES)[:5] + load_queries_ext()
+    big = json.load(open(BIG_Q, encoding="utf-8"))["queries"] if os.path.isfile(BIG_Q) else []
+    texts = [qd["q"].strip() for qd in raw] + [qd["q"].strip() for qd in big]
+    # big 内部去重：后现位置剔除（j0-9 是 diag 跑过的旧格，不动）
+    seen = set(texts[:10])
+    dup_j = set()
+    for j in range(10, len(texts)):
+        if texts[j] in seen:
+            dup_j.add(j)
+        else:
+            seen.add(texts[j])
+    kept = {j for j in range(len(texts)) if j < 10 or j not in dup_j}
+    return texts, kept
 
 
 def jacc(a, b):
@@ -55,10 +78,14 @@ def main():
     content_by_idx = {i: items[i]["content"] for i in range(n)}
     X = np.asarray(vecs, np.float32)
 
-    topk = {(int(k.split("|")[0]), k.split("|")[1]): v
-            for k, v in json.load(open(TOPK, encoding="utf-8")).items()}
+    topk_all = {(int(k.split("|")[0]), k.split("|")[1]): v
+                for k, v in json.load(open(TOPK, encoding="utf-8")).items()}
     abs_scores = json.load(open(SCORES, encoding="utf-8"))
-    qs = [q["q"] for q in exp_real_exam.QUERIES]
+    texts, kept_j = build_exam_queries()
+    qs = texts
+    topk = {k: v for k, v in topk_all.items() if k[0] in kept_j}
+    print(f"[exam] 全量题 {len(texts)}，去重后 {len(kept_j)} 题，"
+          f"格数 {len(topk)}（旧 40 格完整保留）")
 
     def akey(i, q):
         return hashlib_sha(f"{q}|{content_by_idx[i]}")
@@ -116,6 +143,7 @@ def main():
         return cond32[r]
 
     learned_pred = {}
+    mlp_out = {}   # (j,r) -> σ(MLP) 全量输出（β 扫描复用，零重训）
     train_self = []
     # 池内中性名次（绝对分 0..19 → [0,1]，1=最好）：混合臂的 α 项
     neutral = {}
@@ -123,7 +151,8 @@ def main():
         ranked = sorted(pools[j], key=lambda i: -abs_scores.get(akey(i, qs[j]), 0.0))
         for rk, i in enumerate(ranked):
             neutral[(i, j)] = 1.0 - rk / POOL
-    for held in range(len(qs)):
+    held_qs = sorted(set(j for j, _ in keys))
+    for held in held_qs:
         train_cols = [c for c in range(len(keys)) if q_idx[c] != held]
         with fork_rng(DEFAULT_MLP_SEED):
             model = _ConditionedMLP()
@@ -162,6 +191,7 @@ def main():
                 with torch.no_grad():
                     mlp = torch.sigmoid(model(torch.as_tensor(
                         np.concatenate([X, np.tile(cv, (n, 1))], axis=1)))).numpy()
+                mlp_out[(j, r)] = mlp
                 return np.array([0.6 * neutral[(i, j)] + 0.4 * mlp[i]
                                  for i in pools[j]])
 
@@ -184,6 +214,21 @@ def main():
     jac_learned = [jacc(learned_pred[k], topk[k]) for k in keys]
     print(f"  [训练格自检] 同角色训练格 Jaccard mean={np.mean(train_self):.4f}"
           f"（低=没学会；高但留出低=过拟合）")
+
+    # ---- 分析性实验（非主判据）：β 权重扫描 ----
+    # 问题：角色偏移信号本身净贡献是正还是负？score=(1-β)·neutral+β·σ(MLP)。
+    # β=0 退化为 static；曲线若在某 β>0 超过 β=0 → 偏移有正贡献。
+    # 复用训练循环缓存的 mlp_out，零重训。
+    print("\n[β 扫描·分析性] score=(1-β)·中性名次 + β·σ(MLP)：")
+    for beta in (0.0, 0.1, 0.2, 0.3, 0.4, 0.6, 1.0):
+        jac_b = []
+        for (j, r) in keys:
+            mlp = mlp_out[(j, r)]
+            s = np.array([(1 - beta) * neutral[(i, j)] + beta * mlp[i]
+                          for i in pools[j]])
+            order = np.argsort(-s)[:K]
+            jac_b.append(jacc([pools[j][t] for t in order], topk[(j, r)]))
+        print(f"  β={beta:.1f}  Jaccard={np.mean(jac_b):.4f}")
 
     # ---- 汇总 + 配对 bootstrap ----
     print("=== E5-conflict 四臂（主指标：top-5 与 oracle 的 Jaccard，40 格）===")
