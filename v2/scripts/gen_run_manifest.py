@@ -19,7 +19,7 @@ import subprocess
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(_HERE, ".."))
-OUT = os.path.join(ROOT, "data", "run_manifest.json")
+OUT = os.path.join(ROOT, "docs", "thesis", "run_manifest.json")  # data/ 被 gitignore, 档案入 docs
 
 
 def sha256_file(path: str) -> str:
