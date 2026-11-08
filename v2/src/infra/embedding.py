@@ -18,9 +18,14 @@ DEFAULT_DIM = 1024
 
 class DashScopeEmbedder:
     def __init__(self, model: str = DEFAULT_MODEL, dim: int = DEFAULT_DIM,
-                 cache_dir: str = ".cache/embeddings"):
+                 cache_dir: str = None):
         self.model = model
         self.dim = dim
+        if cache_dir is None:
+            # 绝对路径钉死到项目根：相对路径在 cwd 漂移时会 miss 全量重扫，
+            # 一次事故就是 232 条×N 的额度（2026-11-08 额度告警后加固）
+            cache_dir = os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "..", "..", ".cache", "embeddings"))
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._api_key = self._resolve_api_key()
