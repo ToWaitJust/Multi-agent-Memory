@@ -12,7 +12,11 @@ from typing import List, Optional
 
 import numpy as np
 
-DEFAULT_MODEL = "text-embedding-v4"
+DEFAULT_MODEL = os.environ.get("DASHSCOPE_EMBEDDING_MODEL", "text-embedding-v4")
+# 模型切换说明（2026-11-09）：缓存 key 含模型名，天然隔离不互扰。
+# - 旧实验（文档向量已缓存 v4）：查询必须同 v4，否则查询/文档跨语义空间、余弦排序失效；
+# - 全新语料的新实验：可 DASHSCOPE_EMBEDDING_MODEL=qwen3.7-text-embedding-flash
+#   走免费额度（实测存在，dim=1024 与 v4 同维）。
 DEFAULT_DIM = 1024
 
 

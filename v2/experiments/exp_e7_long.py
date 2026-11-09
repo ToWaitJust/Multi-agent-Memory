@@ -69,7 +69,13 @@ def gt_docs_for(meta, qi: int) -> dict:
 
 
 def run_e7_long_session(docs, vecs, meta, evid, rounds, ks, mode: str):
-    """mode ∈ static / qaw_fixed / e7 / oracle。文档级三本账。"""
+    """mode ∈ static / qaw_fixed / e7 / e7v3 / oracle。文档级三本账。
+
+    e7v3（缺口驱动展开，2026-11-09 立项）：上轮以 condensed 注入但未命中
+    （qaw960 retain 失败 = reward<0.5 的条目级代理）→ 本轮 force 展开；
+    单轮最多 1 篇（注入序首位 = 调度分数序，零 embedding 成本的相关性代理）。
+    与旧 e7（正反馈：被用上才展开）方向相反——§5 已证旧信号亮的地方不需要展开。
+    """
     pool = SharedMemoryPool()
     mems = to_memory_items(docs)
     for m, v in zip(mems, vecs):
@@ -86,16 +92,22 @@ def run_e7_long_session(docs, vecs, meta, evid, rounds, ks, mode: str):
     expanded: set = set()
     used_evidence: set = set()
     prev_qi = None
+    prev_gaps_ranked: list = []   # e7v3: 上轮缺口条目（按注入序 = 分数序）
+    n_force = 0                   # e7v3: 实际触发展开的轮数
     for qi, K in zip(rounds, ks):
         if prev_qi is not None and qi != prev_qi:
             sched.reset_session()
             used_evidence.clear()
             expanded.clear()
+            prev_gaps_ranked.clear()
         prev_qi = qi
         q = QUERIES[qi]
         qctx = QueryContext(query=q["q"], agent_role="worker-0",
                             task_stage="e7long", budget=BUDGET_TOKENS)
         force = set(expanded) if mode == "e7" else None
+        if mode == "e7v3" and prev_gaps_ranked:
+            force = {f"m{prev_gaps_ranked[0]}"}  # 单轮最多 1 篇（mid 字符串，与 e7 一致）
+            n_force += 1
         dec = sched.schedule(qctx, force_full_ids=force)
         disclosure = dec.diagnostics.get("disclosure", {})
         injected = [mid for mid, _ in dec.injected]
@@ -120,14 +132,22 @@ def run_e7_long_session(docs, vecs, meta, evid, rounds, ks, mode: str):
                   / max(1, len(gtd)))
         rf.append(len([d for d in gtd if disclosure.get(f"m{d}") == "full"])
                   / max(1, len(gtd)))
-        # 反馈：GT doc 占位被用 → 下轮展开
+        # 反馈：GT doc 占位被用 → 下轮展开（旧 e7：正反馈）
         for d in gtd:
             if f"m{d}" in injected and disclosure.get(f"m{d}") == "condensed":
                 if d in hit_docs:
                     used_evidence.add(f"m{d}")
         if mode == "e7":
             expanded |= used_evidence
-    return rf, rd, re_, toks
+        # e7v3（缺口驱动）：condensed 注入但未命中 → 记入下轮展开候选。
+        # 按注入顺序过滤 = 调度分数序作相关性代理（不调 embedding）。
+        if mode == "e7v3":
+            inj_order = [int(mid[1:]) for mid, _ in dec.injected]
+            prev_gaps_ranked = [d for d in inj_order
+                                if d in gtd
+                                and disclosure.get(f"m{d}") == "condensed"
+                                and d not in hit_docs]
+    return rf, rd, re_, toks, n_force
 
 
 def main():
@@ -144,60 +164,71 @@ def main():
     rng = np.random.default_rng(2026)
     perms = [rng.permutation(themes) for _ in range(S_SEEDS)]
 
-    arms = ("static", "qaw_fixed", "e7", "oracle")
+    arms = ("static", "qaw_fixed", "e7", "e7v3", "oracle")
     for BT in (16000, 10000, 6000, 3000):
         globals()["BUDGET_TOKENS"] = BT
-        agg = {a: {"rf": [], "rd": [], "re": [], "tok": 0} for a in arms}
+        agg = {a: {"rf": [], "rd": [], "re": [], "tok": 0, "expand": 0} for a in arms}
         for perm in perms:
             rounds, ks = [], []
             for qi in perm:
                 rounds += [qi, qi, qi]
                 ks += [ks_map[qi]] * 3
             for arm in arms:
-                rf, rd, re_, tk = run_e7_long_session(docs, vecs, meta, evid,
-                                                      rounds, ks, arm)
+                rf, rd, re_, tk, nf = run_e7_long_session(docs, vecs, meta, evid,
+                                                          rounds, ks, arm)
                 agg[arm]["rf"] += rf
                 agg[arm]["rd"] += rd
                 agg[arm]["re"] += re_
                 agg[arm]["tok"] += tk
+                agg[arm]["expand"] += nf
         print(f"\n--- 预算 {BT} tok（文档中位 ≈4400 tok）---")
-        print(f"{'臂':>10} | {'full账':>7} {'披露账':>7} {'诚实账':>7} {'总tok':>8}")
+        print(f"{'臂':>10} | {'full账':>7} {'披露账':>7} {'诚实账':>7} {'总tok':>8} {'触发轮':>6}")
         for arm in arms:
             a = agg[arm]
             print(f"{arm:>10} | {np.mean(a['rf']):>7.3f} {np.mean(a['rd']):>7.3f} "
-                  f"{np.mean(a['re']):>7.3f} {a['tok']:>8d}")
+                  f"{np.mean(a['re']):>7.3f} {a['tok']:>8d} {a['expand']:>6d}")
         n3 = len(agg["e7"]["re"]) // 3 * 3
         rst = np.asarray(agg["static"]["re"][:n3]).reshape(-1, 3)
         rqf = np.asarray(agg["qaw_fixed"]["re"][:n3]).reshape(-1, 3)
         re7 = np.asarray(agg["e7"]["re"][:n3]).reshape(-1, 3)
+        rv3 = np.asarray(agg["e7v3"]["re"][:n3]).reshape(-1, 3)
         print(f"  轨迹(诚实): static {rst.mean(0).round(3)} | qaw_fixed "
-              f"{rqf.mean(0).round(3)} | e7 {re7.mean(0).round(3)}")
+              f"{rqf.mean(0).round(3)} | e7 {re7.mean(0).round(3)} | "
+              f"e7v3 {rv3.mean(0).round(3)}")
 
-    # 显著性：qaw_fixed vs static 逐轮配对 bootstrap（B=1e4，判据 p<0.05）
-    print("\n=== 显著性：qaw_fixed − static（逐轮配对，paired bootstrap B=10000）===")
+    # 显著性：e7v3 − qaw_fixed 逐轮配对 bootstrap（e7v3 立项主判据，事先写死）
+    print("\n=== 显著性：e7v3 − qaw_fixed（逐轮配对，paired bootstrap B=10000）===")
+    print("判据：Δ>0 且 p<0.05（机制成立）；预算占用 e7v3_tok / qaw_fixed_tok ≤ 1.15")
     for BT in (16000, 10000, 6000, 3000):
         globals()["BUDGET_TOKENS"] = BT
-        diffs = []
+        diffs, tok_v3, tok_q = [], 0, 0
         for perm in perms:
             rounds, ks = [], []
             for qi in perm:
                 rounds += [qi, qi, qi]
                 ks += [ks_map[qi]] * 3
-            _, _, re_s, _ = run_e7_long_session(docs, vecs, meta, evid, rounds, ks, "static")
-            _, _, re_q, _ = run_e7_long_session(docs, vecs, meta, evid, rounds, ks, "qaw_fixed")
-            diffs.extend(q - s for q, s in zip(re_q, re_s))
+            _, _, re_v3, tk3, nf = run_e7_long_session(docs, vecs, meta, evid,
+                                                       rounds, ks, "e7v3")
+            _, _, re_q, tkq, _ = run_e7_long_session(docs, vecs, meta, evid,
+                                                     rounds, ks, "qaw_fixed")
+            diffs.extend(v - s for v, s in zip(re_v3, re_q))
+            tok_v3 += tk3
+            tok_q += tkq
         d = np.asarray(diffs)
         rng2 = np.random.default_rng(0)
         idx = rng2.integers(0, len(d), size=(10000, len(d)))
         boots = d[idx].mean(axis=1)
         lo, hi = np.percentile(boots, [2.5, 97.5])
         p = float((boots <= 0).mean() if d.mean() > 0 else (boots >= 0).mean())
+        ratio = tok_v3 / max(1, tok_q)
+        cost_ok = "≤1.15✓" if ratio <= 1.15 else f"{ratio:.2f}✗"
         print(f"  预算 {BT:>5}: Δ={d.mean():+.3f} CI[{lo:+.3f},{hi:+.3f}] "
               f"p{'<0.001' if p < 0.001 else f'={p:.4f}'} "
-              f"{'PASS' if (lo > 0 and p < 0.05) else 'FAIL'}")
+              f"{'PASS' if (d.mean() > 0 and lo > 0 and p < 0.05) else 'FAIL'} "
+              f"| 预算比 {cost_ok}")
 
-    print("\n判据（事先写死）：e7>qaw_fixed=展开机制成立；e7>static(10000档)="
-          "整体成立；成本<0.95*oracle=有成本优势。")
+    print("\n判据（事先写死）：e7v3>qaw_fixed 且 p<0.05 且预算比≤1.15 = 缺口驱动"
+          "展开成立；若触发轮数≈0 = 信号在 GT 模拟下不可观测，副线关闭留真机再验。")
 
 
 if __name__ == "__main__":
