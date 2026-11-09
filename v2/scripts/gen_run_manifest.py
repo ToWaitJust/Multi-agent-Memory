@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(_HERE, ".."))
@@ -152,6 +153,26 @@ EXPERIMENTS = [
 ]
 
 
+def embedding_env() -> dict:
+    """embedding 环境指纹：模型名 + 向量缓存快照聚合哈希。
+
+    防两类漂移（2026-11-09）：① 跨模型坐标系混用（缓存 key 含模型名隔离）；
+    ② **厂商静默更新同名模型权重**——落盘缓存即当时快照，聚合哈希可检测
+    缓存文件是否被意外增删改。"""
+    import glob as _glob
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+    from infra.embedding import DashScopeEmbedder
+    emb = DashScopeEmbedder()
+    d = str(emb.cache_dir)
+    files = sorted(_glob.glob(os.path.join(d, "*.npy")))
+    agg = hashlib.sha1()
+    for f in files:
+        agg.update(hashlib.sha1(open(f, "rb").read()).hexdigest().encode())
+    return {"model": emb.model, "cache_dir": d, "n_vectors": len(files),
+            "snapshot_digest": agg.hexdigest()[:16],
+            "note": "同名模型可能被厂商静默更新；快照哈希不一致 = 向量已非当时版本"}
+
+
 def main():
     entries = []
     for exp in EXPERIMENTS:
@@ -163,6 +184,7 @@ def main():
     manifest = {
         "schema": "srtp-v2-run-manifest/1.0",
         "generated_note": "主结果为收口人工核对值; 数据指纹可重跑前比对漂移",
+        "embedding_env": embedding_env(),
         "experiments": entries,
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)

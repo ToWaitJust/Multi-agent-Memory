@@ -1,6 +1,13 @@
 {
  "schema": "srtp-v2-run-manifest/1.0",
  "generated_note": "主结果为收口人工核对值; 数据指纹可重跑前比对漂移",
+ "embedding_env": {
+  "model": "text-embedding-v4",
+  "cache_dir": "E:\\Projects\\SRTP_Multi_Agent_Memory\\v2\\.cache\\embeddings",
+  "n_vectors": 274,
+  "snapshot_digest": "75e26f8741d15616",
+  "note": "同名模型可能被厂商静默更新；快照哈希不一致 = 向量已非当时版本"
+ },
  "experiments": [
   {
    "id": "ablation-1-graph-source-selection",
@@ -221,7 +228,7 @@
     "data/real_exam/gt_necessity_ext.json"
    ],
    "provenance": "stdout + 06 文档 §4-§5 + commit 6da413a",
-   "script_commit": "6da413a 2026-11-07",
+   "script_commit": "a24dcce 2026-11-09",
    "input_fingerprints": [
     {
      "path": "data/real_corpus/corpus.jsonl",
@@ -294,8 +301,8 @@
     },
     {
      "path": "data/real_exam/cond_llm_scores.json",
-     "sha256": "0440a46b543f16e047401e3faf632f55b3572dc0f7ff3b0b4ec4ae9cb81f0879",
-     "bytes": 62655
+     "sha256": "d12b740f73fc8255d0360c80ab531a67f12995d6076360bd5a15e5fa651a1c8a",
+     "bytes": 972892
     }
    ]
   }
