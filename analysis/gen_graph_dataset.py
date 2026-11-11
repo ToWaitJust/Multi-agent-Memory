@@ -614,6 +614,61 @@ SA_CHAINS: list[dict] = [
      "cur_node": "n_regress"},
 ]
 
+# ── S-W 权重敏感考场（D-084）：time × semantic 拔河（考"权重分配"本身）──────
+# 动机（D-083）：SA/SB 是"单维主导+单调序"结构，随机 MLP 与蒸馏 ckpt 65/68
+#       逐位相同 —— 考场对"权重分配"这个被考对象没有区分度。S-W 造一个
+#       **赢家由权重比值决定**的结构：
+#   GT（当前版）   换措辞表述、含真实取值；时间居中（ep_now−48h）、cos 居中(~0.8)
+#   语义陷阱       原样复述主题词但**不含取值**（"说明已归档知识库"）；最老(−384h)、cos 全场最高(~0.95)
+#   时间陷阱       同模块相邻事务、"今晚"发生；最新(−36h)、cos 低(~0.55)
+# 胜局图：全语义→语义陷阱；全时间→时间陷阱；平衡配比→GT。
+#   翻车边界由 w_sem/w_time 的具体比值决定 → 对权重分配敏感。
+# 纯净性：同 tag（task 全员 1.0 抵消）、access_count=0（freq 全员 0 抵消）、
+#   三者同 owner（μ 软偏置抵消）→ 争夺只在 time×semantic 两维。
+# owner/cur_node 全部选强边或独占边下游（D-082 教训）。
+SW_CHAINS: list[dict] = [
+    {"owner": "n_deploy", "cur_node": "n_prod",
+     "subject": "停机维护的时间窗口", "value": "每月第一个周日",
+     "gt_text": "维护窗口现行定在每月首个周日",
+     "trap_s": "「停机维护的时间窗口」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "发布流水线今晚起改用新的打包脚本"},
+    {"owner": "n_demo", "cur_node": "n_deploy",
+     "subject": "演示模式的入口快捷键", "value": "Ctrl+Shift+D",
+     "gt_text": "演示模式快捷键现行绑定 Ctrl+Shift+D",
+     "trap_s": "「演示模式的入口快捷键」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "控制台页面今晚起启用新版配色"},
+    {"owner": "n_embed", "cur_node": "n_retrieval",
+     "subject": "重试的退避基数", "value": "两秒",
+     "gt_text": "调用失败后的等待基数现行两秒",
+     "trap_s": "「重试的退避基数」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "编码批处理今晚切换到新版后端"},
+    {"owner": "n_config", "cur_node": "n_embed",
+     "subject": "影子配置的生效方式", "value": "需手动激活",
+     "gt_text": "影子配置现行需手动激活才生效",
+     "trap_s": "「影子配置的生效方式」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "配置巡检脚本今晚上线试运行"},
+    {"owner": "n_pool", "cur_node": "n_api",
+     "subject": "快照回放的步进间隔", "value": "单步一小时",
+     "gt_text": "快照回放现行按单步一小时推进",
+     "trap_s": "「快照回放的步进间隔」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "池监控看板今晚接入新指标"},
+    {"owner": "n_weights", "cur_node": "n_feedback",
+     "subject": "梯度裁剪的阈值", "value": "范数上限为一",
+     "gt_text": "训练时的范数裁剪现行按上限为一执行",
+     "trap_s": "「梯度裁剪的阈值」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "训练任务今晚起用新的调度队列"},
+    {"owner": "n_retrieval", "cur_node": "n_attention",
+     "subject": "索引重建的触发时机", "value": "每次写入后",
+     "gt_text": "内积索引现行在每次写入完成后重建",
+     "trap_s": "「索引重建的触发时机」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "检索压测今晚跑新一轮基线"},
+    {"owner": "n_dataset", "cur_node": "n_paper",
+     "subject": "标注复核的轮次", "value": "两轮",
+     "gt_text": "人工标注现行复核两轮再入库",
+     "trap_s": "「标注复核的轮次」相关的说明已整理进内部知识库，后续以知识库为准",
+     "trap_t": "数据集目录今晚做一次整理"},
+]
+
 # ── S-B 口径隔离场景：同一参数多口径（考 task 维，E1）────────────────────────
 # 设计：同一主体在不同任务口径下取值不同，文本除口径词与取值外几乎相同、
 #       时间戳相同（time 不参与，场景纯净只考 task）。
@@ -960,6 +1015,36 @@ def build_graph_payload(with_agent: bool = False) -> tuple[list[dict], list[dict
                 "param": pi,
             })
 
+    # D2. S-W 权重敏感场景（D-084）：time × semantic 拔河。
+    #    三竞争者同 owner（μ 偏置抵消）、同 tag（task 抵消）、freq 全 0（抵消）
+    #    → 纯 time×semantic 竞争；赢家由权重比值决定（见 SW_CHAINS 注释）。
+    #    时间戳：GT −48h（time 0.618）/ 语义陷阱 −384h（0.021）/ 时间陷阱 −36h（0.698）。
+    sw_now = TIME_BASE + len(MODULES) * NODE_SPAN_H * HOUR + HOUR  # 与 SA 的 ep_now 同基准
+    for wi, wc in enumerate(SW_CHAINS, 1):
+        if wc["owner"] not in node_idx:
+            raise ValueError(f"S-W 链{wi} owner 未知: {wc['owner']}")
+        ni = node_idx[wc["owner"]]
+        gt_ts = sw_now - 48 * HOUR
+        corpus.append({
+            "memory_id": f"{wc['owner']}_sw{wi}gt",
+            "text": wc["gt_text"],
+            "task_tag": TASK_TAG, "owner_node": wc["owner"],
+            "timestamp": gt_ts, "kind": "sw_gt", "chain": wi, "is_current": True,
+        })
+        corpus.append({
+            "memory_id": f"{wc['owner']}_sw{wi}s",
+            "text": wc["trap_s"],
+            "task_tag": TASK_TAG, "owner_node": wc["owner"],
+            "timestamp": sw_now - 384 * HOUR, "kind": "sw_trap_s", "chain": wi,
+        })
+        corpus.append({
+            "memory_id": f"{wc['owner']}_sw{wi}t",
+            "text": wc["trap_t"],
+            "task_tag": TASK_TAG, "owner_node": wc["owner"],
+            "timestamp": sw_now - 36 * HOUR, "kind": "sw_trap_t", "chain": wi,
+        })
+        _sw_unused = (ni, gt_ts)  # 保留 ni 备查
+
     # E. S-F 高相似干扰（挂在弱边源，考强度配额 vs 均匀配额）。
     for k, (owner, text) in enumerate(SF_DISTRACTORS, 1):
         if owner not in node_idx:
@@ -1106,6 +1191,27 @@ def main() -> None:
             "relevant": [cur_id] + [f"{pm['owner']}_m{x}" for x in (1, 2)],
             "relevant_sources": [pm["owner"]],
             "scene": "SB_task",
+        })
+    # S-W 权重敏感 episodes（D-084）：|relevant|=3 与 SA/SB 同规格
+    for wi, wc in enumerate(SW_CHAINS, 1):
+        gt_id = f"{wc['owner']}_sw{wi}gt"
+        if gt_id not in by_id:
+            raise ValueError(f"S-W 链{wi} GT 记忆缺失: {gt_id}")
+        episodes.append({
+            "episode_id": f"sw_{wi:02d}",
+            "task_tag": TASK_TAG,                # 同口径 → task 抵消，纯考 time×semantic
+            "user_id": "u_tu",
+            "scenario": "multi_module_project",
+            "business": "srtp",
+            "query": f"{wc['subject']}是多少",
+            "cur_node": wc["cur_node"],
+            "now": ep_now,
+            "nodes": nodes,
+            "edges": [{"src": s, "dst": d, "type": t} for s, d, t in EDGES],
+            "corpus": corpus,
+            "relevant": [gt_id] + [f"{wc['owner']}_m{x}" for x in (1, 2)],
+            "relevant_sources": [wc["owner"]],
+            "scene": "SW_tug",
         })
     # E2 场景：S-C 链式依赖（考图选源 vs 语义检索，主指标 cand_hit_rate）
     for qi, (cur_node, query, rel_mems) in enumerate(SC_QUERIES, 1):
