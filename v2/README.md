@@ -1,7 +1,9 @@
 # SRTP 课题重构工作区（v2）
 
 > 创建：2026-10-24。本目录为课题重构后的新工作区，沿用原仓库 git 历史。
-> 旧工程快照见 `archive/`，可迁移资产见 `docs/EXTRACTED_ASSETS.md`，每轮交接见 `docs/HANDOFF.md`。
+> 旧工程快照见**项目根的 `archive/2026-10-19_v2_snapshot/`**（原 `v2/archive/`，2026-11-24 迁出），
+> 可迁移资产见 `docs/EXTRACTED_ASSETS.md`，每轮交接见 `docs/HANDOFF.md`。
+> 路径对照见 `archive/README.md`。
 
 ## 课题定位（已拍板方向，待实验细化）
 
@@ -22,7 +24,7 @@
 | `experiments/` | 实验脚本与结果（新） |
 | `src/` | 新实现（课题锁定后建） |
 | `config/` | 新配置（剔除旧密钥） |
-| `archive/` | 旧工程快照（只读历史） |
+| `archive/`（已迁出） | 旧工程快照现位于项目根 `archive/2026-10-19_v2_snapshot/`（只读历史） |
 
 ## 约定
 

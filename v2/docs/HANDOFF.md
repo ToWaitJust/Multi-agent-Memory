@@ -4,6 +4,11 @@
 > 状态 → 决策 → 证据/产物 → 下一步 → 待涂总拍板。
 > 配套：`.workbuddy/memory/YYYY-MM-DD.md` 每日日志。
 > 涂总要求：重构阶段（尤其课题确定）**经常沟通**，不擅自大步推进。
+>
+> ⚠️ **路径说明（2026-11-24）**：本文是历史留痕，文中出现的 `v2/archive/` 已迁到项目根
+> `archive/2026-10-19_v2_snapshot/v2-archive/`；`.workbuddy/memory/` 已迁到
+> `archive/2026-11-24_workbuddy_memory/`。现行交接入口是 `docs/项目总览.md` 与
+> `docs/交接手册_20261124.md`。对照表见 `archive/README.md`。
 
 ---
 
