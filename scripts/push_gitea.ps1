@@ -64,19 +64,21 @@ $localHead = (& git rev-parse HEAD).Trim()
 Write-Ok "本地 HEAD: $($localHead.Substring(0,8))"
 
 # 2. 探测 gitea.com 可达性（3 次，间隔 2s，不无限重试）
+#    注意：https://gitea.com 根路径会 303 跳到 about.gitea.com（官网），那是正常的；
+#    真正的健康判据是 /api/v1/version 返回 200。
 Write-Step '探测 gitea.com 可达性'
 $reachable = $false
 for ($i = 1; $i -le 3; $i++) {
-    $code = & curl.exe -s -o NUL -w '%{http_code}' --max-time 10 'https://gitea.com' 2>$null
+    $code = & curl.exe -s -o NUL -w '%{http_code}' --max-time 10 'https://gitea.com/api/v1/version' 2>$null
     if ($code -eq '200') { $reachable = $true; break }
-    Write-Warn2 "第 $i 次探测返回 $code"
+    Write-Warn2 "第 $i 次探测 /api/v1/version 返回 $code"
     if ($i -lt 3) { Start-Sleep -Seconds 2 }
 }
 if (-not $reachable) {
-    Write-Bad 'gitea.com 不可达。检查网络/代理后重试；本脚本不会自动改代理设置。'
+    Write-Bad 'gitea.com API 不可达。检查网络/代理后重试；本脚本不会自动改代理设置。'
     exit 1
 }
-Write-Ok 'gitea.com 可达'
+Write-Ok 'gitea.com 可达（/api/v1/version = 200）'
 
 # 3. 远端配置
 Write-Step '远端配置'
