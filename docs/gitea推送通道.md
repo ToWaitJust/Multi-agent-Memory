@@ -38,9 +38,18 @@
 
 ## 3. 一键静默推送（明天你手动跑这个）
 
+> ⚠️ 本机**没有 PowerShell 7（`pwsh`）**，只有 `powershell.exe` 5.1；下面的命令用后者。脚本已存成
+> UTF-8 with BOM（5.1 才能正确读中文，否则会报一堆莫名其妙的位置错误）。
+
 ```powershell
 # 在项目根执行
-pwsh -NoProfile -File scripts/push_gitea.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1
+
+# 首次推（顺带加远端 gitea）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -Repo Multi-agent-Memory
+
+# 只探测不推送
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -DryRun
 ```
 
 脚本行为（**只读探测 → 推送 → 校验**，任何一步失败就停下并打印原因）：
@@ -57,13 +66,13 @@ pwsh -NoProfile -File scripts/push_gitea.ps1
 
 ```powershell
 # 指定新仓名（首次推）
-pwsh -NoProfile -File scripts/push_gitea.ps1 -Repo Multi-agent-Memory
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -Repo Multi-agent-Memory
 
 # 只探测不推送（先看通道通不通）
-pwsh -NoProfile -File scripts/push_gitea.ps1 -DryRun
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -DryRun
 
 # 推别的分支
-pwsh -NoProfile -File scripts/push_gitea.ps1 -Branch main
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -Branch main
 ```
 
 ## 4. 为什么"静默"能成立
