@@ -14,7 +14,7 @@
 |---|---|
 | Windows 凭据管理器 `git:https://gitea.com` | ✅ **存在**（用户名 `OAUTH_USER`，凭证为 OAuth token，非明文密码） |
 | Windows 凭据管理器 `git:https://gitee.com` | ❌ **不存在** |
-| gitea.com 站点可达性 | ✅ 200 |
+| gitea.com 可达性 | ✅ `/api/v1/version` = 200（注意：根路径 `https://gitea.com` 会 **303 跳到 about.gitea.com**，那是官网重定向，属正常，不是故障） |
 | `gitea.com/api/v1/users/TuWeijian` | ✅ 200（账号存在） |
 | `gitea.com/api/v1/users/TuWeijian/repos` | 只有 1 个仓：`TuWeijian/yudao-practice`（public，2026-11-22 更新） |
 | 历史会话中实际推送成功的地址 | `https://gitea.com/TuWeijian/yudao-practice.git`（LT-student-growth-OPC 项目，57 轮） |
