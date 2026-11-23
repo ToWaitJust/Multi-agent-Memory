@@ -1,0 +1,6 @@
+# 本 bundle 的补丁层：安装后向 profile 插入一行 srtp-lab
+- insert:
+    - id: srtp-lab
+      name: '@local/dsh-plugin-srtp-lab'
+      config:
+        defaultRoot: 'E:\Projects\SRTP_Multi_Agent_Memory\.agents\worktrees\dsh-16791af5-3a76'

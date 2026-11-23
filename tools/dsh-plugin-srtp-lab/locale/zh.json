@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SRTP 实验台账",
+    "description": "开跑前体检实验环境，跑完把会被 runner 覆盖的 metrics 活文件归档成带指纹的留档。",
+    "detail": "docs/DETAIL.md"
+  }
+}

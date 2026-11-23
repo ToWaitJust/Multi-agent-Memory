@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SRTP lab ledger",
+    "description": "Checks the experiment environment before a run and archives the runner's overwritten metrics file into a fingerprinted ledger.",
+    "detail": "docs/DETAIL.md"
+  }
+}

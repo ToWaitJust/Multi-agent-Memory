@@ -1,0 +1,28 @@
+{
+  "name": "@local/dsh-plugin-srtp-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SRTP 实验室台账：把 runner 每次覆盖的 graph_schedule.jsonl 归档成带指纹与参数的留档，并在开跑前做环境体检。",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
