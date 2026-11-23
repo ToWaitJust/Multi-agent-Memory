@@ -56,9 +56,12 @@ tools/dsh-plugin-srtp-lab/           # DSH 插件：开跑前体检 + metrics �
 
 > **目录约定**：`data/` 只放**实验数据产物**（埋点 JSONL、run_manifest、embedding 缓存、trace），
 > `logs/` 只放**运行日志**（控制台日志、ReMe 应用日志）；`dev-tools-srtp/`（本地模型权重与包缓存）、
-> `.workbuddy/`、`.env` 均为本地生成物，不入库。
-> **归档约定（2026-11-24 起）**：所有历史版本集中在 `archive/`，只读；`v2/archive/`、`docs/_archive_*`
-> 已迁入，旧路径对照见 `archive/README.md`。
+> `.env`、`.cache/` 均为本地生成物，不入库。
+> **归档约定（2026-11-24 起）**：所有历史版本集中在 `archive/`，只读；`v2/archive/`、`docs/_archive_*`、
+> `.workbuddy/memory/` 已迁入，旧路径对照见 `archive/README.md`。
+> **数据接入（2026-11-24 起）**：当前工作区在 `.agents/worktrees/dsh-16791af5-3a76`，
+> `data/`、`logs/`、`.cache/`、`dev-tools-srtp/` 是**目录联接**指向主工作区（单一真源、零复制）；
+> **同一时刻只在一个工作区跑实验**，否则会互相覆盖 `data/metrics/graph_schedule.jsonl`。
 
 ## 技术栈
 
