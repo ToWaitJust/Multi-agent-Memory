@@ -50,7 +50,7 @@ oracle 上界 0.9029 是 **overall**（`data/runs/locomo_oracle.json`），**没
 | `data/` | 实验产物（gitignore） | 所有人 | `embed_cache/` **勿删**；每组跑完立刻 cp 留档 |
 | `logs/` | 运行日志（gitignore） | 所有人 | 统一写这里，别散落 |
 | `docs/` | 工程文档 + 决策记录 | 所有人 | 新增文档必须先查 §7 是否已有同类，避免冗余 |
-| `tests/` | 单测（现 86 passed） | 所有人 | 提交前必跑 |
+| `tests/` | 单测（现 92 passed） | 所有人 | 提交前必跑 |
 | `v2/docs/thesis/` | **论文设计正本**（02~07 + run_manifest） | 主会话 / 论文智能体 | 这是论文级资产，改动要留决策编号 |
 | `v2/experiments/` | E5 / e7v3 实脚本（仍在这里跑） | 所有人 | 从 `v2/` 目录启动 |
 | `archive/` | **历史版本归档，只读** | **禁止写入**，新增归档除外 | 见 `archive/README.md` |
@@ -120,7 +120,10 @@ oracle 上界 0.9029 是 **overall**（`data/runs/locomo_oracle.json`），**没
 
 - **本地 commit 即可**，`git add -A`（`commit -am` 不含未跟踪）。
 - **不再推 GitHub**（2026-10-24 定）。
-- 推送通道：**gitea.com**，静默推送脚本 `scripts/push_gitea.ps1`，凭据已在本机 Windows 凭据管理器（`git:https://gitea.com`）。**未经作者明确许可不要执行推送**。详见 `docs/gitea推送通道.md`。
+- 推送通道：**gitea.com**（SSH，`git@gitea.com:TuWeijian/SRTP-multiagent-memory.git`），
+  专用密钥 `E:\DevKeys\.ssh\srtp_gitea`，脚本 `scripts/push_gitea.ps1`。
+  **未经作者明确许可不要执行推送**。详见 `docs/gitea推送通道.md`。
+  ⚠️ 不要再走 HTTPS 凭据管理器那条（1 小时 OAuth token，早已过期）。
 - 分支名**不能带斜杠**（本机 git 2.55 静默失败）。
 
 ---
