@@ -353,6 +353,10 @@ def main() -> None:
         "n_episodes": len(episodes),
         "dataset": str(ROOT / args.dataset),
         "injection_cap": cap,
+        # W-010 退修项 4：把影响可复现的三个开关写进产物，别让读者只能信文档
+        "tier": args.tier,
+        "warmup": bool(args.warmup),
+        "warmup_n": args.warmup_n,
         "groups": summaries,
         "judgement": verdict,
         "notes": [

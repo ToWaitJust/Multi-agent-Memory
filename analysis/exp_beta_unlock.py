@@ -236,7 +236,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cache", default="data/cache/llm_prior_queries.json")
     ap.add_argument("--baseline-ckpt", default="data/mlp_ckpt/llm_prior_diverse_seed42.pt")
-    ap.add_argument("--out", default="data/metrics_routeA.json")
+    ap.add_argument("--out", default="data/metrics/w010_routeA_arms.json")
     args = ap.parse_args()
 
     load_dotenv()
@@ -310,13 +310,19 @@ def main() -> int:
         }
 
     # ---- 四个训练臂 ----
+    ckpt_dir = ROOT / "data/mlp_ckpt/w010"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
     for arm in ("mse_prob", "kl_soft", "logratio", "beta_learn", "logratio_beta"):
         mlp, a, b = train_arm(arm, X, Y, P, epochs=args.epochs, seed=args.seed)
+        # W-010 退修项 6：把训练出来的权重落盘，否则五臂表无法在"不重新训练"的前提下复核
+        ckpt_path = ckpt_dir / f"{arm}_seed{args.seed}.pt"
+        mlp.save_ckpt(str(ckpt_path))
         Wp = eval_arm(mlp, 0.0, 1.0, XP, PP)          # 学生单独（alpha=0）
         Wd = eval_arm(mlp, 0.0, 1.0, X, Y)
         fast_prior = np.tile(to_vec(DEFAULT_WEIGHTS), (len(XP), 1))
         arms[arm] = {
             "alpha": round(a, 4), "beta": round(b, 4),
+            "ckpt": str(ckpt_path.relative_to(ROOT)).replace("\\", "/"),
             "student_ratio_distill_median": statistics.median([ratio(w) for w in Wd]),
             "student_ratio_probe": [ratio(w) for w in Wp],
             "distill_logratio_mae": float(np.median([abs(math.log(max(ratio(p), EPS)) - math.log(max(ratio(t), EPS)))
