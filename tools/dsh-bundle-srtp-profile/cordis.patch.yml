@@ -1,0 +1,14 @@
+# SRTP 项目 profile 覆盖层。
+#
+# 覆盖 `agent-team`（由 @deepseek-ai/dsh-base 插入的那一行）：
+#   defaultEnabled: true —— 新的根 Session 在第一步之前就保存 team/mode=on，
+#   于是 Team 的共享任务看板（team_task_create / team_task_list / ...）默认可见。
+#
+# 注意 DSH 的语义（见 @deepseek-ai/dsh-agent-team README）：
+#   - 只影响**新**根 Session（含普通 fork）；已有选择优先，resume 不会套用默认值；
+#   - 所以「这个默认值」不会追溯打开已经存在的会话——老会话仍需在模型菜单里手动切一次。
+- id: agent-team
+  name: '@deepseek-ai/dsh-agent-team'
+  config:
+    maxTasks: 256
+    defaultEnabled: true

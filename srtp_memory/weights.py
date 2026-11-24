@@ -260,14 +260,26 @@ class HybridWeightCalculator:
                  condition_emb_dim: int = 32,
                  query_dim: int = 1024,
                  llm_prior_fn=None,
-                 mlp_seed: int = DEFAULT_MLP_SEED):
+                 mlp_seed: int = DEFAULT_MLP_SEED,
+                 fusion_when_prior_absent: str = "constant"):
         """llm_prior_fn: 可选注入的 LLM 先验函数 f(query:str)->dict（测试可 mock）。
 
         `mlp_seed`（D-066）：MLP 初始化种子，默认 `DEFAULT_MLP_SEED`。
         研究上保留这个入口是为了做**种子敏感性检查** —— 结论若只在某个种子下成立，
         说明它依赖初始化噪声而非机制本身，不能写进论文。
+
+        `fusion_when_prior_absent`（路线 A / W-010）：没有真实 LLM 先验时的融合语义。
+          - `constant`（默认 = 历史行为）：prior 取 DEFAULT_WEIGHTS，`w = α·常量 + β·学生`。
+            实测这条常量把 S-W 探针的幅度比从 0.72 压到 0.28 —— **这才是「幅度被钳」的主因**，
+            不在 MLP 结构、也不在损失函数（见 `analysis/exp_beta_unlock.py`）。
+          - `learnable`：不做常量融合，直接用可学习输出（等价 β=1）。只在**确实没有真先验**时生效；
+            有真先验时仍按 α/β 融合。
         """
         self.alpha, self.beta = alpha, beta
+        if fusion_when_prior_absent not in ("constant", "learnable"):
+            raise ValueError(
+                f"fusion_when_prior_absent 只能是 constant / learnable，收到 {fusion_when_prior_absent!r}")
+        self.fusion_when_prior_absent = fusion_when_prior_absent
         self.prior_samples = prior_samples
         self.lr = lr
         self.conditioning_dims = conditioning_dims
@@ -278,10 +290,18 @@ class HybridWeightCalculator:
         self._llm_client = llm_client
         self._llm_prior_fn = llm_prior_fn
         self._cached_prior: dict[str, float] | None = None
+        #: 路线 A：缓存的先验是否为**真实 LLM 先验**（False = 降级常量）。
+        self._prior_is_real: bool = False
 
-    def set_prior(self, prior: dict[str, float]) -> None:
-        """由调度中间件在 on_reply 阶段调用 llm_prior(query_text) 后缓存，供 calculate 融合。"""
+    def set_prior(self, prior: dict[str, float], *, real: bool = True) -> None:
+        """由调度中间件在 on_reply 阶段调用 llm_prior(query_text) 后缓存，供 calculate 融合。
+
+        `real`：这次设置的是**真实 LLM 先验**还是**降级常量**。
+        路线 A：`fusion_when_prior_absent="learnable"` 时，降级常量不参与融合
+        （否则六成权重变成不动常数，学生学得再准也被拉回 1.4）。
+        """
         self._cached_prior = self._normalize(prior)
+        self._prior_is_real = bool(real)
 
     def calculate(self, query_emb: np.ndarray, condition: ConditionKey) -> dict[str, float]:
         """hybrid = α·LLM先验 + β·可学习，归一化。
@@ -289,7 +309,13 @@ class HybridWeightCalculator:
         V2.1 约定：LLM 先验由调度中间件在 on_reply 阶段调用 `llm_prior(query_text)`
         并 `set_prior()` 缓存（每次调度一次，预算 ≤800ms）；calculate 只做融合，不重复调 LLM。
         未缓存时回退 DEFAULT_WEIGHTS。
+
+        路线 A（fusion_when_prior_absent="learnable"）：当**没有真实先验**时，跳过常量融合，
+        直接返回可学习输出 —— 常量先验是「幅度被钳」的主因，实测幅度比 0.72 → 0.28。
         """
+        has_real_prior = self._cached_prior is not None and self._prior_is_real
+        if not has_real_prior and self.fusion_when_prior_absent == "learnable":
+            return self._learnable_forward(query_emb, condition)
         prior = self._cached_prior if self._cached_prior is not None else dict(DEFAULT_WEIGHTS)
         learnable = self._learnable_forward(query_emb, condition)
         hybrid = {d: self.alpha * prior[d] + self.beta * learnable[d] for d in prior}

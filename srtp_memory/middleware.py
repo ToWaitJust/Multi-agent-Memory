@@ -86,6 +86,8 @@ class MemorySchedulingMiddleware:
                 condition_emb_dim=self.config.condition_emb_dim,
                 mlp_seed=self.config.mlp_seed,      # D-078：种子敏感性检查入口
                 llm_prior_fn=llm_prior_fn,
+                # 路线 A（W-010）：没有真实先验时是否仍用常量 DEFAULT_WEIGHTS 融合
+                fusion_when_prior_absent=self.config.weight_fusion_when_prior_absent,
             )
             # D-080：加载离线蒸馏好的 MLP 权重（可学习权重真正生效的地方）
             ckpt = (getattr(self.config, "mlp_ckpt", "") or "").strip()
@@ -277,21 +279,23 @@ class MemorySchedulingMiddleware:
         if not (hasattr(self.weights, "set_prior") and hasattr(self.weights, "llm_prior")):
             return
         if self.budget is None:
-            self.weights.set_prior(self.weights.llm_prior(query))
+            self.weights.set_prior(self.weights.llm_prior(query), real=True)
             return
         from .graph.budget import PriorCache
         key = PriorCache.norm_key(query, "|".join(x or "" for x in cond.to_tuple()))
         need, cached, _reason = self.budget.should_call_llm_prior(n_candidates, key)
         if cached is not None:
-            self.weights.set_prior(cached)
+            self.weights.set_prior(cached, real=True)
             return
         if need:
             prior = self.weights.llm_prior(query)
             self.budget.note_prior(key, prior, called=True)
-            self.weights.set_prior(prior)
+            self.weights.set_prior(prior, real=True)
         else:
-            # 不调用：显式回落默认权重，避免沿用上一次 query 的陈旧先验
-            self.weights.set_prior(dict(DEFAULT_WEIGHTS))
+            # 不调用：显式回落默认权重，避免沿用上一次 query 的陈旧先验。
+            # `real=False` 让路线 A（fusion_when_prior_absent="learnable"）知道
+            # 这是**降级常量**而不是真先验，从而跳过常量融合。
+            self.weights.set_prior(dict(DEFAULT_WEIGHTS), real=False)
 
     @property
     def last_prior_gate(self) -> dict:

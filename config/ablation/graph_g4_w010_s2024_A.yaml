@@ -1,0 +1,31 @@
+﻿# 路线 A：fast 档不做常量先验融合（W-010）
+# 与 graph_g4_sem8_lam0_mu20_ckpt 的**唯一差别**是 weight_fusion_when_prior_absent
+retriever_impl: retriever.vector
+attention_impl: attention.full
+weight_impl:    weight.full
+selector_impl:  selector.topk
+embedding_impl: embed.dashscope
+model_impl:     model.dashscope
+reward_impl:    reward.explicit
+conditioning_dims: [semantic, task]
+weight_fusion_when_prior_absent: learnable
+top_k: 8
+threshold: 0.0
+graph:
+  enabled: true
+  source_mode: auto
+  depth: 1
+  source_topk: 3
+  quota_mode: strength
+  quota_lambda: 0.0
+  quota_tau: 0.5
+  quota_mu: 2.0
+  min_quota: 1
+  semantic_source_topk: 8
+  use_graph_neighbors: true
+budget:
+  default_tier: full
+  adaptive: false
+mlp_seed: 2024
+mlp_ckpt: data/mlp_ckpt/llm_prior_diverse_seed42.pt
+graph_provenance: "W-010 route A (learnable fusion when prior absent)"

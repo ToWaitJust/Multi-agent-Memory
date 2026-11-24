@@ -108,6 +108,13 @@ class SchedulingConfig(BaseModel):
     # ---- 混合权重（FR-4）----
     alpha: float = 0.6                # LLM 先验权重占比
     beta: float = 0.4                 # 可学习权重占比
+    #: 路线 A（2026-11-24）：**没有真实 LLM 先验时怎么融合**。
+    #: `constant`（默认，历史行为）= 用常量 DEFAULT_WEIGHTS 当先验，
+    #:   `w = α·常量 + β·学生` —— 六成权重是个不动的常数，会把学生的比值拉回 1.4，
+    #:   实测把 S-W 探针上的幅度比从 0.72 压到 0.28（D-084 的"幅度被钳"）。
+    #: `learnable` = 没有真实先验时**不做常量融合**，直接用可学习输出（β=1）。
+    #: 默认保持 `constant` 以免改写历史实验口径；要用新语义请在消融 YAML 里显式写。
+    weight_fusion_when_prior_absent: str = "constant"   # constant | learnable
     top_k: int = 5                    # 共享池注入上限保护（FR-2）
     # ---- D-034：禁用的注意力维度 ----
     # 动机：`time = exp(-0.01·t_h)` 是**绝对年龄**，会系统性偏袒"产生较晚的模块"的记忆。

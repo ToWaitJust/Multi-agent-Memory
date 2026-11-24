@@ -1,0 +1,19 @@
+{
+  "name": "@local/dsh-bundle-srtp-profile",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SRTP 项目的 profile 级覆盖层：把 Agent Team 默认打开（共享任务看板），供本项目多智能体协作使用。",
+  "license": "MIT",
+  "files": [
+    "cordis.patch.yml"
+  ],
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
