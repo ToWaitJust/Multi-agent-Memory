@@ -75,8 +75,13 @@ if (-not (Test-Path $IdentityFile)) {
 Write-Ok "私钥存在: $IdentityFile"
 
 Write-Step '探测 gitea.com（SSH）'
+# PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把原生命令的 **stderr** 当成终止性错误。
+# `ssh -T` 的 "Hi there ..." 正是写到 stderr 的（正常输出），所以这里必须局部放宽。
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $probe = & ssh -F $SshConfig -T -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new git@gitea.com 2>&1
-$probeText = ($probe -join "`n")
+$ErrorActionPreference = $prevEAP
+$probeText = ($probe | Out-String)
 if ($probeText -match 'successfully authenticated|Hi there') {
     Write-Ok 'SSH 认证通过'
 } elseif ($probeText -match 'Permission denied') {
