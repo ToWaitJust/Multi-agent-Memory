@@ -114,15 +114,20 @@ if ($DryRun) { Write-Step 'DryRun：到此为止，未推送'; exit 0 }
 # 4. 推送
 Write-Step "推送 $Branch -> $Remote"
 $env:GIT_TERMINAL_PROMPT = '0'
+# 同上：git push 的进度信息也走 stderr，必须局部放宽 EAP，否则会被当成终止性错误
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $pushOut = & git -c core.sshCommand="ssh -F $SshConfig" push -u $Remote $Branch 2>&1
 $pushExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEAP
+$pushText = ($pushOut | Out-String)
 $pushOut | Select-Object -Last 8 | ForEach-Object { Write-Host "      $_" }
 if ($pushExit -ne 0) {
     Write-Bad "推送失败 (exit=$pushExit)"
-    if (($pushOut -join "`n") -match 'Permission denied|publickey') {
+    if ($pushText -match 'Permission denied|publickey') {
         Write-Warn2 'SSH 公钥未被接受，见 docs/gitea推送通道.md §2。'
     }
-    if (($pushOut -join "`n") -match 'does not appear to be a git repository|not found') {
+    if ($pushText -match 'does not appear to be a git repository|not found') {
         Write-Warn2 '远端仓库不存在：先在 gitea.com 建空仓 TuWeijian/SRTP-multiagent-memory。'
     }
     exit $pushExit
@@ -131,7 +136,10 @@ Write-Ok '推送完成'
 
 # 5. 校验
 Write-Step '校验远端 HEAD'
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $heads = & git -c core.sshCommand="ssh -F $SshConfig" ls-remote --heads $Remote $Branch 2>&1
+$ErrorActionPreference = $prevEAP
 $line = $heads | Where-Object { $_ -match "refs/heads/$([regex]::Escape($Branch))$" } | Select-Object -First 1
 if (-not $line) { Write-Bad '远端没有该分支'; exit 1 }
 $remoteHead = ($line -split "`t")[0].Trim()
