@@ -1,0 +1,28 @@
+{
+  "name": "@local/dsh-plugin-session-spawn",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "新建 DSH 会话并投递首条消息的工具：让主链路能按 agents/sessions/ 的矩阵批量开专属会话，不必手点 GUI 选 workspace。",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

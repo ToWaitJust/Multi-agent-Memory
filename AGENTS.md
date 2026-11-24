@@ -1,6 +1,9 @@
 # AGENTS.md · SRTP 多智能体记忆共享调度 · 智能体执行公约
 
-> **生效范围**：本工作区（`E:\Projects\SRTP_Multi_Agent_Memory\.agents\worktrees\dsh-16791af5-3a76`）内所有 AI 会话——主会话、智能体团队成员、子智能体、未来会话。
+> **生效范围**：本项目（`E:\Projects\SRTP_Multi_Agent_Memory`，含其 git worktree）内所有 AI 会话——主会话、专属会话（`[数据]`/`[学习]`/`[论文]`/`[方法]`）、智能体团队成员、子智能体、未来会话。
+> **位置说明（2026-11-24 起）**：项目**主工作区就是 `E:\Projects\SRTP_Multi_Agent_Memory` 本身**（分支 `main`）；
+> 早期接手时用的 worktree `.agents/worktrees/dsh-16791af5-3a76` 仍保留，但**新的与会话一律用主工作区**。
+> 跨会话检索（`session_search`）要求 `cwd` 完全相等，所以**开新会话必须选同一个 workspace**。
 > **建立**：2026-11-24（DSH 工作区接手，取代 WorkBuddy 时代的 `.workbuddy/memory/MEMORY.md`）
 > **阅读顺序**：本文件 → `docs/项目总览.md` → `docs/项目长期记忆.md` → 任务所属目录的 `README.md`
 > **修订规则**：改本文件必须同时更新 `docs/决策记录_工作区基建_20261124.md` 的修订记录。

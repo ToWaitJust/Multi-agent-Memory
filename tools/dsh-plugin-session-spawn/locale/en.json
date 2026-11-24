@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session spawn",
+    "description": "Creates DSH Sessions and delivers a first message, so a lead Session can open the project's per-purpose Sessions without hand-clicking the GUI.",
+    "detail": "docs/DETAIL.md"
+  }
+}

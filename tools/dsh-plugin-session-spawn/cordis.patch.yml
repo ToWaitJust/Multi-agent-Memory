@@ -1,0 +1,6 @@
+# SRTP 会话工坊（session-spawn）
+#
+# 只插入一行 Host 插件；它依赖 @deepseek-ai/dsh-web-app 已提供的 ctx.sessionController。
+- insert:
+    - id: session-spawn
+      name: '@local/dsh-plugin-session-spawn'

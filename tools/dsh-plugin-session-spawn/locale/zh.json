@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "会话工坊",
+    "description": "新建 DSH 会话并投递首条消息：主链路可以按 agents/sessions/ 的矩阵批量开专属会话，不必手点 GUI 选 workspace。",
+    "detail": "docs/DETAIL.md"
+  }
+}
