@@ -1,128 +1,133 @@
-# 静默推送通道（gitea.com）
+# 静默推送通道（gitea.com · SSH）
 
-> **定位**：2026-11-24 起，本项目**不再推 GitHub**，改为推 **gitea.com**（作者的私有/公开镜像仓）。
+> **定位**：2026-11-24 起，本项目**不再推 GitHub**，改为推 **gitea.com**。
 > **最后更新**：2026-11-24
-> **状态**：通道已就绪，**本轮未执行任何推送**（作者要求明天手动操作）。
+> **状态**：SSH 密钥已生成、ssh config 已配、远端已指向 ssh。**还差你一步：把公钥贴到 gitea.com**。
 
 ---
 
-## 1. 结论先行：你说的「gitee」实际是「gitea」
+## 0. 一分钟看懂：你需要做什么
 
-我在本机查到的事实（不是猜的）：
+| 步骤 | 谁做 | 耗时 |
+|---|---|---|
+| ① 生成专用密钥 + 配 ssh config | ✅ **我已经做完了** | — |
+| ② **把公钥贴到 gitea.com** | 👉 **你**（只需要复制粘贴一次） | 1 分钟 |
+| ③ 在 gitea 建空仓 `SRTP-multiagent-memory` | 👉 **你**（或我推的时候它自动建不了，得你建） | 30 秒 |
+| ④ 之后所有推送 | 我 / 脚本，**全静默** | — |
 
-| 检查项 | 结果 |
-|---|---|
-| Windows 凭据管理器 `git:https://gitea.com` | ✅ **存在**（用户名 `OAUTH_USER`，凭证为 OAuth token，非明文密码） |
-| Windows 凭据管理器 `git:https://gitee.com` | ❌ **不存在** |
-| gitea.com 可达性 | ✅ `/api/v1/version` = 200（注意：根路径 `https://gitea.com` 会 **303 跳到 about.gitea.com**，那是官网重定向，属正常，不是故障） |
-| `gitea.com/api/v1/users/TuWeijian` | ✅ 200（账号存在） |
-| `gitea.com/api/v1/users/TuWeijian/repos` | 只有 1 个仓：`TuWeijian/yudao-practice`（public，2026-11-22 更新） |
-| 历史会话中实际推送成功的地址 | `https://gitea.com/TuWeijian/yudao-practice.git`（LT-student-growth-OPC 项目，57 轮） |
+---
 
-**所以**：
-- 你记忆里的那套凭据是 **gitea.com / TuWeijian**（不是 gitee.com），已在本机凭据管理器里，**git 能直接用，无需再输密码**。
-- 如果确实要推 **gitee.com**（国内码云），**本机没有任何凭据**，需要你补一次（见 §5）。
+## 1. 你的公钥（复制这一整行）
 
-## 2. 仓库命名约定
+```
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDnzv0Uuk66G8ahR0PYPSRAsn226rntIGAkvNIh7Rpf6 srtp-gitea@dsh
+```
+
+也可以在文件里打开复制（内容完全一样）：
+`E:\DevKeys\.ssh\srtp_gitea.pub`
+
+## 2. 贴到哪里（图文步骤）
+
+1. 浏览器打开 <https://gitea.com/user/settings/keys>
+   （或：登录 gitea.com → 右上头像 → **Settings** → 左侧 **SSH / GPG Keys**）
+2. 点 **Add Key**（或 **Manage SSH Keys** → **Add Key**）
+3. **Key Name** 随便填，建议写 `dsh-srtp-laptop`（方便以后区分是哪台机器）
+4. **Content** 把上面那一整行粘进去（从 `ssh-ed25519` 开始到 `srtp-gitea@dsh` 结束，**不要换行**）
+5. **Add Key** 保存
+
+> ⚠️ 千万别把 `.pub` **以外的**文件内容贴出去。
+> `srtp_gitea`（没有 `.pub` 后缀）是**私钥**，只留在本机，绝不能贴到任何网站或聊天里。
+
+## 3. 建仓库（如果还没建）
+
+1. 打开 <https://gitea.com/repo/create>
+2. **Owner** 选 `TuWeijian`
+3. **Repository Name** 填 **`SRTP-multiagent-memory`**（注意：按你给的 URL，是 `multiagent` 连写，没有中间的连字符）
+4. 可见性按你喜好（私有也行，SSH 推送不受影响）
+5. **不要**勾 "Initialize Repository"（README / .gitignore / LICENSE 全不勾），否则首推会冲突
+6. 创建
+
+## 4. 验证 + 推送（贴完公钥后）
+
+```powershell
+cd E:\Projects\SRTP_Multi_Agent_Memory\.agents\worktrees\dsh-16791af5-3a76
+
+# 1) 先验 SSH 通不通（应该看到 "Hi there, TuWeijian!"）
+ssh -F E:/DevKeys/.ssh/config -T git@gitea.com
+
+# 2) 只探测不推送
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -DryRun
+
+# 3) 真推
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1
+```
+
+第 1 步若还是 `Permission denied (publickey)`，说明公钥没贴成功或贴错了账号——
+重新核对 §1 那一行与网页里保存的内容是否**逐字符一致**。
+
+---
+
+## 5. 为什么改用 SSH（而不是之前的 HTTPS token）
+
+2026-11-24 实测发现：本机凭据管理器里那条 `git:https://gitea.com` 是 **1 小时有效期的 OAuth token**
+（解码 JWT：`iat 11-22 16:18 → exp 11-22 17:18`），到今天已过期 41 小时。
+HTTPS 路线每次都要重新弹窗登录，**做不到"静默"**。
+
+SSH 密钥长期有效，配一次一直能用——这才是静默推送应该有的形态。
+
+## 6. 本机实际配置（已就位，供核对）
 
 | 项 | 值 |
 |---|---|
+| 专用私钥 | `E:\DevKeys\.ssh\srtp_gitea`（ed25519，**无口令**，所以不会弹窗） |
+| 公钥 | `E:\DevKeys\.ssh\srtp_gitea.pub` |
+| 公钥指纹 | `SHA256:x411mMcjEySeOaIXQIf5uDN2+3luvknldqfKA/qRgFs` |
+| ssh config | `E:\DevKeys\.ssh\config` 里已加 `Host gitea.com` 段（`IdentitiesOnly yes`，只用这把钥匙） |
 | 远端名 | `gitea` |
-| 地址模板 | `https://gitea.com/TuWeijian/<repo>.git` |
-| 本项目建议仓名 | `Multi-agent-Memory`（与 GitHub 旧仓同名，便于对照） |
-| 首次建仓 | 需要你在 gitea.com 手动建**空仓**（不勾 README），或让我用 API 建（需要带 `write:repository` 的 token） |
+| 远端地址 | `git@gitea.com:TuWeijian/SRTP-multiagent-memory.git` |
+| 仓库名 | **`SRTP-multiagent-memory`**（你给的 URL 是连写，已按此配置） |
 
-> ⚠️ **尚未建仓**。`gitea.com/api/v1/repos/TuWeijian/Multi-agent-Memory` 当前返回 **404**（未创建，或私有）。
-> 私有仓对未登录者也返回 404，所以 404 不能证明"没建"——但本机推 `TuWeijian/yudao-practice` 成功过，
-> 说明凭据本身是好的，**只差这一个仓库存在**。
+`E:\DevKeys\.ssh\config` 里新增的段落：
 
-## 3. 一键静默推送（明天你手动跑这个）
-
-> ⚠️ 本机**没有 PowerShell 7（`pwsh`）**，只有 `powershell.exe` 5.1；下面的命令用后者。脚本已存成
-> UTF-8 with BOM（5.1 才能正确读中文，否则会报一堆莫名其妙的位置错误）。
-
-```powershell
-# 在项目根执行
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1
-
-# 首次推（顺带加远端 gitea）
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -Repo Multi-agent-Memory
-
-# 只探测不推送
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -DryRun
+```
+Host gitea.com
+  HostName gitea.com
+  User git
+  IdentityFile E:/DevKeys/.ssh/srtp_gitea
+  IdentitiesOnly yes
 ```
 
-脚本行为（**只读探测 → 推送 → 校验**，任何一步失败就停下并打印原因）：
+> `E:\DevKeys\.ssh\config` **不是默认路径**（默认是 `~/.ssh/config`），
+> 所以脚本里显式传了 `-F E:/DevKeys/.ssh/config`。手动用 `git push` 时，
+> 要么也带 `-c core.sshCommand="ssh -F E:/DevKeys/.ssh/config"`，要么跑脚本。
 
-1. 探测 `gitea.com` 是否可达（不可达 → 提示代理，不重试）；
-2. 确认当前分支与工作区状态（**有未提交改动就拒绝推送**，避免把半成品推上去）；
-3. 确认远端 `gitea` 是否存在，不存在则用 `repo` 参数自动 `git remote add`；
-4. 用它自己的凭据（本机凭据管理器）执行 `git push gitea <branch>`；
-5. 用 `git ls-remote` 核对远端 HEAD 与本地 HEAD 是否一致，打印结果。
+## 7. 为什么没用你已有的那两把钥匙
 
-**不做**的事：不 force push、不删远端分支、不改历史、不把 token 写进任何文件。
+本机已有两把 ed25519，但**都不该拿来推这个项目**：
 
-常用变体：
+| 已有钥匙 | 用途 | 为什么不用 |
+|---|---|---|
+| `E:\DevKeys\.ssh\id_ed25519` | 通用/个人 | 用途不明，可能已绑在 GitHub 或别的服务上；混用会让权限边界糊掉 |
+| `E:\DevKeys\.ssh\workbuddy_deploy_club` | 腾讯云部署（`workbuddy-deploy@club`） | 这是**服务器部署专用**钥匙，拿去绑代码托管 = 扩大暴露面 |
 
-```powershell
-# 指定新仓名（首次推）
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -Repo Multi-agent-Memory
+按最小权限原则：**一个用途一把钥匙**。新生成的 `srtp_gitea` 只用于推这个仓库，将来要吊销也不影响别的。
 
-# 只探测不推送（先看通道通不通）
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -DryRun
-
-# 推别的分支
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/push_gitea.ps1 -Branch main
-```
-
-## 4. 为什么"静默"能成立
-
-- git 的 HTTPS 凭据由 `git-credential-manager` 提供，`git:https://gitea.com` 这条记录已存在；
-- 因此 `git push` **不会弹窗**，也不需要把密码写进任何命令行参数；
-- 前提是：**Windows 凭据管理器里那条记录别删**。删了就要重新登录一次（`git push` 会弹窗，你输一次即可，之后又是静默的）。
-
-**验证凭据是否还在**（只读，不推送）：
-
-```powershell
-cmdkey /list | Select-String 'gitea'
-```
-
-## 5. 如果确实要推 gitee.com（国内码云）
-
-本机**没有** gitee.com 凭据。补的方式（手工一次，之后同样静默）：
-
-```powershell
-# 手推一次让它弹窗登录，成功后 GCM 会保存
-cd <仓库>
-git remote add gitee https://gitee.com/<你的用户名>/<仓库名>.git
-git push -u gitee main
-```
-
-或者把 gitee 的**私人令牌**写进本机凭据（不写进任何文件）：
-
-```powershell
-cmdkey /generic:git:https://gitee.com /user:<用户名> /pass:<令牌>
-```
-
-> 提醒：gitee 与 gitea 是两套系统（gitee.com 是码云，gitea.com 是开源 Gitea 的官方托管），账号不通用。
-
-## 6. 与「本地 commit 即可」的关系
-
-2026-10-24 的定调是「本地 commit 即可，不再推 GitHub」——**没有取消**。
-gitea 通道是**加了一条可选的异地备份路径**，不是恢复"每批必推"。
-
-因此默认纪律仍是：
-
-- 正常开发：`git add -A` + `git commit`，**不推送**；
-- 需要异地备份时：跑一次 `scripts/push_gitea.ps1`；
-- **未经作者明确许可，AI 不执行推送**（`AGENTS.md` §8 已写入这条）。
-
-## 7. 排障
+## 8. 常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `could not read Username for 'https://gitea.com'` | 凭据管理器里那条没了 | 手动 `git push` 一次弹窗登录 |
-| `fatal: Cannot prompt because user interactivity has been disabled` | 脚本设了 `GIT_TERMINAL_PROMPT=0` 且无凭据 | 同上；这是**预期行为**，不是脚本 bug |
-| `error: src refspec main does not match any` | 分支名不对 | 用 `-Branch <实际分支>` |
-| 推送超时 / 连接重置 | 网络（gitea.com 在境外） | 确认代理；脚本会先探测再决定 |
-| 404 建仓失败 | 仓库不存在且 token 无建仓权限 | 手动在网页建空仓 |
+| `Permission denied (publickey)` | 公钥没贴 / 贴错账号 / 贴的时候换了行 | 核对 §1 那一行，重贴一次 |
+| `Repository not found` | 仓库还没建，或名字不对 | 按 §3 建 `SRTP-multiagent-memory` |
+| `Host key verification failed` | 首次连接未确认主机指纹 | 脚本已带 `StrictHostKeyChecking=accept-new`，手动跑时加这个参数 |
+| 推送很慢/超时 | 境外网络 | 这是网络问题不是配置问题；可挂代理后重试 |
+| 想换回 HTTPS | — | `git remote set-url gitea https://gitea.com/TuWeijian/SRTP-multiagent-memory.git`，但需要重新登录 |
+| 想彻底撤销这把钥匙 | 密钥泄露 | gitea 网页删掉该 Key + 本机删 `srtp_gitea*` + 重生成 |
+
+## 9. 与「本地 commit 即可」的关系
+
+2026-10-24 的定调是「本地 commit 即可，不再推 GitHub」——**没有取消**。
+gitea 只是**加了一条异地备份路径**，不是恢复"每批必推"。
+
+默认纪律仍然是：正常开发 `git add -A` + `git commit`，**不推送**；
+需要异地备份时才跑一次 `scripts/push_gitea.ps1`。
+**未经作者明确许可，AI 不执行推送**（`AGENTS.md` §8）。
