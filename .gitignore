@@ -17,6 +17,9 @@ dev-tools-srtp/
 # 办公文档（二进制）
 *.docx
 
+# 交付物目录（含已录用论文 PDF，受会议版权约束，不得入库/公开）
+deliverables/
+
 # Python
 __pycache__/
 *.pyc
