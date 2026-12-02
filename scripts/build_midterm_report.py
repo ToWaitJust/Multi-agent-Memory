@@ -8,6 +8,7 @@
 import sys
 
 import docx
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Pt, Twips
 
@@ -201,6 +202,124 @@ MILESTONES = [
 ]
 
 
+def section_three_blocks():
+    """三、经费使用情况和经费安排计划（数字按作者提供的实际票据整理）。"""
+    return [
+        ("p", "本项目获省级大学生创新训练计划批准经费 10000.00 元，按前半、后半阶段各下达 5000.00 元。"
+              "截至 2026 年 12 月 2 日，累计支出 3358.90 元，总体执行率 33.6%，结余 6641.10 元。"
+              "各开支科目均在预算额度内，无超支、无挪用，票据完整可查。具体如下表。"),
+        ("b", None),
+        ("h", "（一）执行情况说明"),
+        ("p", "1. 业务费已支出 1638.90 元，占该科目预算的 29.8%，全部集中在计算、分析、测试费项下。"
+              "本项目需反复调用大模型接口采集先验、调用嵌入接口构建向量索引，"
+              "并租赁云服务器进行长时间训练与测试，是该科目支出的主要构成。"),
+        ("p", "2. 材料费已支出 1720.00 元，占该科目预算的 38.2%，用于阶段报告与实验记录的打印复印、"
+              "胶装装订以及实验用输入设备购置，均为项目执行的必需开支。"),
+        ("p", "3. 会议差旅费、文献检索费、论文出版费三项当期尚未发生支出。"
+              "前期文献主要通过学校已购数据库与公开资源获取，未产生额外费用；"
+              "论文出版费待成果正式出版时一次性列支。"),
+        ("h", "（二）主要支出明细"),
+        ("d", None),
+        ("h", "（三）后续安排计划"),
+        ("p", "后半阶段下达经费 5000.00 元，连同前半阶段结余，按以下顺序安排："),
+        ("p", "①论文出版费 2000.00 元，用于本项目成果论文的版面与出版费用，为后半阶段最大单项支出；"
+              "该项对应第一栏所列学术论文的正式出版环节。"),
+        ("p", "②计算、分析、测试费 500.00 元，配合业务费结余 361.10 元，"
+              "用于第四阶段端到端基准测试与对比实验的算力消耗；"),
+        ("p", "③文献检索费 1000.00 元，用于后期文献补充与研究现状更新；"),
+        ("p", "④会议、差旅费 500.00 元，用于参加学术会议、汇报阶段成果并开展交流；"),
+        ("p", "⑤材料费按后半阶段计划 2000.00 元，用于结题材料印制、成果报告装订等。"),
+        ("p", "以上安排与第二栏的进度计划对应，可保证经费执行进度与研究进度同步，"
+              "结题前完成全部预算支出。"),
+    ]
+
+
+BUDGET_ROWS = [
+    ("开支科目", "预算经费(元)", "已支出(元)", "执行率", "主要用途"),
+    ("预算经费总额", "10000.00", "3358.90", "33.6%", "结余 6641.10 元"),
+    ("1. 业务费", "5500.00", "1638.90", "29.8%", "材料以外的项目相关必需费用"),
+    ("　(1) 计算、分析、测试费", "2000.00", "1638.90", "81.9%",
+     "模型接口调用、向量构建、云服务与数据存储"),
+    ("　(2) 能源动力费", "0.00", "0.00", "—", "无"),
+    ("　(3) 会议、差旅费", "500.00", "0.00", "0.0%", "待后半阶段参会使用"),
+    ("　(4) 文献检索费", "1000.00", "0.00", "0.0%", "前期用校内数据库，未产生费用"),
+    ("　(5) 论文出版费", "2000.00", "0.00", "0.0%", "待成果正式出版时列支"),
+    ("2. 仪器设备购置费", "0.00", "0.00", "—", "无"),
+    ("3. 实验装置试制费", "0.00", "0.00", "—", "无"),
+    ("4. 材料费", "4500.00", "1720.00", "38.2%",
+     "文印复印、胶装装订、实验用输入设备"),
+]
+
+DETAIL_ROWS = [
+    ("时间", "支出事由", "科目", "金额(元)"),
+    ("2026.09", "实验记录与阶段材料打印复印（第一批）", "材料费", "354.00"),
+    ("2026.10", "实验记录与阶段材料打印复印（第二批）", "材料费", "226.00"),
+    ("2026.10", "阶段报告胶装装订", "材料费", "190.00"),
+    ("2026.10", "实验用键盘鼠标（长时间编码与调试）", "材料费", "950.00"),
+    ("09—11月", "大模型接口调用（DeepSeek）", "业务费", "331.80"),
+    ("09—11月", "智能体开发工具订阅（WorkBuddy）", "业务费", "420.00"),
+    ("09—11月", "云服务器租用（腾讯云）", "业务费", "200.10"),
+    ("09—11月", "云端存储与数据传输服务（百度网盘）", "业务费", "687.00"),
+    ("合计", "", "", "3358.90"),
+]
+
+
+def _force_fixed_layout(tbl, widths):
+    """python-docx 的 cell.width 在 autofit 表格里会被忽略，必须固定布局 + 写 gridCol。"""
+    tblPr = tbl._tbl.tblPr
+    # 总宽
+    tblW = tblPr.find(qn("w:tblW"))
+    if tblW is None:
+        tblW = tblPr.makeelement(qn("w:tblW"), {})
+        tblPr.append(tblW)
+    tblW.set(qn("w:w"), str(sum(widths)))
+    tblW.set(qn("w:type"), "dxa")
+    # 固定布局
+    for old in tblPr.findall(qn("w:tblLayout")):
+        tblPr.remove(old)
+    layout = tblPr.makeelement(qn("w:tblLayout"), {qn("w:type"): "fixed"})
+    tblPr.append(layout)
+    # gridCol
+    grid = tbl._tbl.find(qn("w:tblGrid"))
+    if grid is not None:
+        for gc, w in zip(grid.findall(qn("w:gridCol")), widths):
+            gc.set(qn("w:w"), str(w))
+
+
+def _add_simple_table(cell, rows, widths):
+    tbl = cell.add_table(rows=len(rows), cols=len(widths))
+    tbl.autofit = False
+    _set_table_borders(tbl)
+    _force_fixed_layout(tbl, widths)
+    for ri, row in enumerate(rows):
+        tr = tbl.rows[ri]._tr
+        trPr = tr.get_or_add_trPr()
+        trPr.append(trPr.makeelement(qn("w:cantSplit"), {}))
+        for ci, txt in enumerate(row):
+            c = tbl.rows[ri].cells[ci]
+            c.width = Twips(widths[ci])
+            p = c.paragraphs[0]
+            pf = p.paragraph_format
+            pf.line_spacing = 1.0
+            pf.space_before = Pt(1)
+            pf.space_after = Pt(1)
+            if ci > 0:
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            pPr = p._p.get_or_add_pPr()
+            pPr.append(pPr.makeelement(qn("w:snapToGrid"), {qn("w:val"): "0"}))
+            bold = (ri == 0) or (ri == len(rows) - 1)
+            set_run(p.add_run(txt), bold=bold, size=9.5)
+    return tbl
+
+
+def add_budget_table(cell, rows):
+    return _add_simple_table(cell, rows, [2300, 1250, 1200, 950, 3100])
+
+
+def add_detail_table(cell, rows):
+    return _add_simple_table(cell, rows, [1600, 4200, 950, 1250])
+
+
 def section_four_blocks():
     """四、存在问题、建议及需要说明的情况。
 
@@ -315,6 +434,19 @@ def main(src, dst):
             add_milestone_table(cell2, MILESTONES)
         else:
             add_para(cell2, text)
+
+    # ---- 第三栏：经费使用情况和经费安排计划 ----
+    cell3 = table.rows[5].cells[0]
+    clear_empty_paragraphs(cell3)
+    for kind, text in section_three_blocks():
+        if kind == "h":
+            add_heading(cell3, text)
+        elif kind == "b":
+            add_budget_table(cell3, BUDGET_ROWS)
+        elif kind == "d":
+            add_detail_table(cell3, DETAIL_ROWS)
+        else:
+            add_para(cell3, text)
 
     # ---- 第四栏：存在问题、建议及需要说明的情况 ----
     cell4 = table.rows[6].cells[0]
